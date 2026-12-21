@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AquaFrost · 触控交互稿</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;--cyan:#70e4ff;--muted:#96a9ba;--bg:#06090d;--line:#232d36}
+body{margin:0;color:#f3f8ff;background:#11161d;font-size:18px}
+button{display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;border:0;outline-offset:-3px;background:none;color:inherit;font:inherit;padding:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none}
+button:active:not(:disabled){filter:brightness(.78)}
+button:disabled{cursor:default;opacity:.42}
+svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3,p{margin:0}
+.shell{min-height:100vh;display:flex;align-items:center;justify-content:center;gap:72px;padding:24px 16px;background:radial-gradient(ellipse at 27% 35%,#29374400 2%,#0b0e1399 85%),linear-gradient(120deg,#1b222a,#12161b)}
+.preview{flex:none}
+.mast{display:flex;align-items:center;gap:10px;color:#e9f6ff;font:600 21px/1 Arial;letter-spacing:1px;margin:0 2px 22px}
+.mast svg{color:var(--cyan)}
+.mast small{margin-left:auto;font:500 12px/1 Arial;color:#95a8b8;letter-spacing:1.5px}
+.bezel{border:1px solid #3e4a55;border-radius:37px;padding:16px;background:#020304;box-shadow:0 22px 55px #0007,inset 0 1px 2px #cfeaff36}
+.viewport{width:480px;height:480px;overflow:hidden}
+#screen{width:480px;height:480px;flex:none;position:relative;overflow:hidden;container-type:inline-size;background:var(--bg);border-radius:20px;isolation:isolate;transform-origin:top left;font-size:20px;user-select:none}
+#screen.warm{--cyan:#ffc58f}
+.panel{width:290px}
+.caption{color:var(--cyan);font:600 12px Arial;letter-spacing:2.5px}
+.panel h1{font-size:27px;font-weight:600;letter-spacing:1px;margin:10px 0 22px}
+.sim-title{margin:17px 0 9px;color:#98abbb;font-size:14px;letter-spacing:.5px}
+.sim{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.sim button,.reset{color:#d6dfe9;background:#202832;border:1px solid #323d49;font-size:15px;border-radius:10px;height:43px;line-height:1}
+.sim button:hover,.reset:hover{border-color:#6a899b;color:white}
+.sim button.active{background:#173747;border-color:#408196;color:#8eefff}
+.reset{width:100%;margin-top:20px;color:#b2c5d4;background:transparent}
+.panel p{margin-top:16px;color:#8b9aab;font-size:14px;line-height:1.7}
+#screen .home{height:100%;position:relative;background:radial-gradient(ellipse 67% 51% at 77% 43%,#0a2534 0%,#050b10 60%,#030609 97%)}
+#screen.warm .home{background:radial-gradient(ellipse 70% 54% at 75% 40%,#301c13 0%,#100d0c 65%,#080706 100%)}
+.top{position:absolute;inset:8px 18px auto 22px;height:58px;display:flex;gap:17px;align-items:center;z-index:2}
+.mode{height:56px;position:relative;color:#8b9bab;font-size:23px;font-weight:500;gap:7px;min-width:90px}
+.mode.on{color:var(--cyan);font-weight:600}
+.mode.on:after{position:absolute;content:"";height:3px;bottom:0;left:17px;right:17px;border-radius:3px;background:currentColor}
+.health{margin-left:auto;color:#c5d4dc;font:500 19px Arial;gap:6px;height:54px}
+.health svg{color:var(--cyan)}
+.gear,.back{height:54px;width:48px;color:#e1eaf3}
+.art{position:absolute;width:237px;height:237px;right:6px;top:71px;object-fit:contain;mix-blend-mode:screen;pointer-events:none}
+.art.water{width:247px;height:247px;right:2px;top:65px}
+.art.snow{mask-image:linear-gradient(transparent,black 16%,black 90%,transparent)}
+.warm .art{filter:grayscale(1) sepia(.85) saturate(1.45)}
+.metric{position:absolute;left:24px;top:90px;width:213px}
+.label{display:flex;align-items:center;gap:6px;color:#bacad5;font-size:19px;letter-spacing:1px;font-weight:450}
+.label svg{color:var(--cyan)}
+.read{font:400 100px/.99 "Bahnschrift","Arial",sans-serif;letter-spacing:-4px;display:flex;gap:7px;align-items:flex-start;margin:13px 0 6px -3px;font-variant-numeric:tabular-nums}
+.read.long{font-size:86px;height:99px;padding-top:6px}
+.unit{font:400 32px/1.2 Arial;letter-spacing:0;color:var(--cyan);margin-top:6px}
+.stepper{display:flex;align-items:center;gap:14px}
+.stepper button{height:50px;width:79px;border-radius:16px;background:#17212b;border:1px solid #344351}
+.options{display:flex;gap:8px;position:absolute;left:22px;right:22px;bottom:106px;height:57px}
+.opt{flex:1;color:#cbd7e1;font-size:20px;font-weight:500;background:#121a22;border:1px solid #23303b;border-radius:15px}
+.opt.on{background:#0b2b38;color:var(--cyan);border:1.5px solid #60d8f6}
+.warm .opt.on{background:#342317;border-color:#e7ad78}
+.action{background:linear-gradient(105deg,#88eeff,#4bd3fe);color:#042132;border-radius:20px;font-size:24px;letter-spacing:1px;font-weight:650;height:68px;gap:11px}
+.home>.action,.full{position:absolute;left:22px;right:22px;bottom:21px;width:436px}
+.warm .action{background:linear-gradient(105deg,#ffdaae,#ffac75);color:#361a07}
+.action.alt:disabled{opacity:1;color:#a5b4c0;background:#151e27}
+.action.stop{color:white;background:#bb3542}
+.action.alt{background:#202b36;color:#d6e3eb}
+.bar{height:78px;display:flex;align-items:center;gap:8px;padding:0 16px;background:linear-gradient(#0e1720,#06090d)}
+.bar h2{font-size:25px;font-weight:550}
+.settings{margin:5px 22px 0;border-radius:21px;overflow:hidden;background:#111a23}
+.row{display:flex;align-items:center;width:100%;font-size:22px;justify-content:flex-start;height:82px;padding:0 19px;position:relative;gap:15px;font-weight:500}
+.row+.row:before{content:"";position:absolute;left:63px;right:18px;top:0;height:1px;background:var(--line)}
+.row>svg:first-child{color:var(--cyan)}
+.row .red{color:#ffb579!important}
+.hint{font-size:16px;color:#9aafbf;font-weight:400}
+.row span:not(.switch){text-align:left}
+.row .hint{margin-left:auto}
+.switch{height:32px;width:57px;padding:4px;background:#47525c;border-radius:18px;display:flex}
+.switch:after{content:"";height:24px;width:24px;border-radius:50%;background:white}
+.switch.yes{background:#45cfee;justify-content:flex-end}
+.switch.yes:after{background:#032536}
+.device-options .row{height:70px}
+.device-links{margin-top:14px}
+.device-links .row{height:76px}
+.device-links small{display:block;font-size:16px;color:var(--muted);margin-top:3px;font-weight:400}
+.device-links svg:last-child{margin-left:auto;color:var(--muted)}
+#scenes [data-scene="system"]{grid-column:1/-1}
+.system-page{margin:29px 20px 0;display:grid;gap:24px}
+.system-page>.row,.light-control{border-radius:21px;background:#111a23}
+.system-page>.row{height:94px;padding:0 23px}
+.system-page .hint{font-size:18px;color:#b2c4d2}
+.system-page .row>svg:last-child{color:#91a9b9}
+.light-control{padding:12px 10px;background:linear-gradient(115deg,#1d2c37,#101a23)}
+.light-bar{position:relative;isolation:isolate;height:66px;border-radius:10px;background:#060e16;display:flex;align-items:center;padding:0 16px 0 13px;gap:14px;color:white;text-shadow:0 1px 4px #00132899;font-weight:500;font-size:22px}
+.light-bar:before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--fill);background:linear-gradient(90deg,#003050,#00a1f2);border-radius:10px;z-index:-1}
+.light-bar svg{stroke-width:1.8}
+.light-bar output{margin-left:auto;display:flex;gap:2px;font:500 40px/1 Bahnschrift,Arial;font-variant-numeric:tabular-nums}
+.light-bar output small{font:500 20px/1 Arial;margin-top:2px}
+.light-bar input{appearance:none;position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;touch-action:none}
+.light-bar input::-webkit-slider-thumb{appearance:none;width:1px;height:66px}
+.light-bar input::-moz-range-thumb{width:1px;height:66px;border:0}
+.light-bar:has(input:focus-visible){outline:2px solid var(--cyan);outline-offset:3px}
+.wireless .switch{margin-left:auto}
+.network-heading{font-size:17px;color:#b7ccda;margin:20px 28px 11px;font-weight:450}
+.networks .row{height:64px;font:500 20px Arial}
+.networks .row>svg:first-child{color:#b8d1df}
+.networks .row>svg:last-child{margin-left:auto;color:#7d93a6}
+.reserved{text-align:center;font-size:17px;color:#a4b9c8;margin:16px 0 0}
+.radio-off{display:grid;justify-items:center;gap:17px;color:#a3b8c6;margin:69px auto 0}
+.version-banner{margin:5px 22px 0;height:101px;border-radius:21px;display:flex;align-items:center;gap:20px;padding:0 26px;background:linear-gradient(105deg,#103342,#111f2b 78%)}
+.version-banner svg{color:var(--cyan)}
+.version-banner strong{display:block;letter-spacing:2px;font:600 24px/1.2 Arial}
+.version-banner p{color:#b7d2df;margin-top:6px;font-size:17px}
+.versions{margin-top:14px}
+.versions .row{height:52px;font-size:19px;font-weight:400;color:#a7bbc9;padding:0 22px}
+.versions .row+.row:before{left:22px;right:22px}
+.versions b{margin-left:auto;font:500 20px Arial;color:#e6f3fd}
+.ota{height:65px;position:absolute;bottom:21px;left:22px;width:436px;display:flex;align-items:center;justify-content:space-between;padding:0 4px 0 6px}
+.ota strong{font-size:20px;font-weight:500}
+.ota small{font-size:16px;display:block;color:#9aafbf;margin-top:3px}
+.ota button:disabled{opacity:1;height:54px;padding:0 20px;background:#17232d;color:#93a9b9;border:1px solid #2c3b47;border-radius:16px;font-size:18px}
+.caretitle{display:flex;align-items:center;justify-content:space-between;margin:3px 26px 13px;font-size:19px;font-weight:500;color:#cbdae4}
+.life{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 22px 17px}
+.filter{padding:14px 17px 18px;background:linear-gradient(120deg,#142531,#111923);border:1px solid #233643;border-radius:19px}
+.filter>div{display:flex;align-items:center;gap:6px;color:#d2dfe7;font-size:18px}
+.filter strong{display:block;font:500 44px/1.35 "Bahnschrift",Arial;margin:5px 0}
+.filter small{font-size:21px;color:var(--cyan);margin-left:4px}
+.track{width:100%;height:7px;border-radius:8px;background:#2a3947;overflow:hidden}
+.track div{height:100%;background:var(--cyan);border-radius:8px}
+.low,.low svg{color:#ffc17c!important}
+.low .track div{background:#ffb561}
+.wash .row{height:77px}
+.wash svg:last-child{color:#8fabbf}
+.alertbox{display:flex;flex-direction:column;align-items:center;text-align:center;height:100%;padding:42px 25px 0;background:radial-gradient(ellipse at 50% 15%,#143041,transparent 71%)}
+.alertbox.hot{background:radial-gradient(ellipse at 50% 15%,#39261b,transparent 72%);--cyan:#ffbd7a}
+.alertbox.error{background:radial-gradient(ellipse at 50% 15%,#401a21,transparent 72%);--cyan:#ff8286}
+.badge{display:grid;place-items:center;height:90px;width:90px;border-radius:50%;border:1px solid currentColor;color:var(--cyan);background:#ffffff05;margin:5px auto 21px}
+.alertbox h2{font-size:30px;font-weight:580;letter-spacing:.5px;margin-top:8px}
+.alertbox p{font-size:20px;color:#c1cdd7;line-height:1.57;margin:14px auto 0;white-space:pre-line}
+.tag{font:500 17px Arial,"Noto Sans SC",sans-serif;color:var(--cyan);letter-spacing:1px}
+.dialogbuttons{display:flex;gap:13px;position:absolute;left:22px;right:22px;bottom:22px}
+.dialogbuttons button{flex:1;font-size:22px}
+.progress{padding:28px 24px;height:100%;text-align:center;background:radial-gradient(circle at 50% 40%,#0e2837,#04070b 66%)}
+.warm .progress{background:radial-gradient(circle at 50% 40%,#342315,#090807 67%)}
+.progress h2{font-size:27px;letter-spacing:1px;line-height:38px;font-weight:560}
+.dial{position:relative;width:238px;height:238px;margin:12px auto 9px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.dial>svg{position:absolute;inset:0;color:var(--cyan);transform:rotate(-90deg)}
+.dial .read{margin:9px 0 0;font-size:77px;line-height:1;letter-spacing:-3px}
+.dial .unit{font-size:26px}
+.dial .hint{font-size:18px}
+.detail{color:#cad8e6;font-size:19px}
+#screen .toast{position:absolute;top:14px;left:22px;right:22px;min-height:56px;font-size:19px;border:1px solid #425961;background:#142833;color:#dcf8ff;display:flex;gap:10px;align-items:center;justify-content:center;z-index:5;border-radius:17px;box-shadow:0 5px 22px #0007;pointer-events:none}
+@media(max-width:950px){.shell{flex-direction:column;gap:30px;padding:28px 10px}.panel{width:min(480px,94vw)}.panel h1{font-size:22px;margin-bottom:12px}.sim{grid-template-columns:repeat(3,1fr)}.sim-title{margin-top:14px}.mast{margin-bottom:15px}.bezel{padding:8px;border-radius:25px}}
+@media(max-width:420px){.sim{grid-template-columns:repeat(2,1fr)}.mast small{font-size:10px}}
+.home>.action.startWater{left:227px;width:231px}
+.capacity{position:absolute;bottom:21px;height:68px;left:22px;width:193px;gap:10px;background:#111a23;border:1px solid #2c3d4b;border-radius:20px}
+.capacity span{color:#a6bcca;font-size:17px}
+.capacity strong{font-size:21px;font-weight:550;letter-spacing:-.4px}
+.capacity svg{color:var(--cyan);transform:rotate(-90deg)}
+.volumeSheet{position:absolute;inset:0;z-index:4;background:#000a;display:flex;align-items:end}
+.volumeSheet section{width:100%;padding:12px 22px 23px;background:#0d141c;border-top:1px solid #344655;border-radius:28px 28px 0 0}
+.sheetTitle{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px 3px}
+.sheetTitle h2{font-size:24px;font-weight:500}
+.sheetTitle button{width:50px;height:50px;color:#c3d3de;transform:rotate(45deg)}
+.amounts{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.amounts .opt{height:64px;font-size:22px}
+.amounts .opt:first-child{grid-column:span 2}
+.amounts small{font:400 17px Arial}
+.dispense{position:absolute;inset:0;overflow:hidden;background:radial-gradient(ellipse 43% 74% at 28% 45%,#081825 0%,#02070c 63%,#010305 100%);isolation:isolate}
+.warm .dispense{background:radial-gradient(ellipse 40% 70% at 28% 45%,#25180f,#080502 65%,#050302)}
+.dispense canvas{position:absolute;inset:0;width:480px;height:480px;pointer-events:none}
+.dispense:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 33%,#01050912 50%,#010509bd 78%,#010509ad 100%);pointer-events:none}
+.readout{position:absolute;z-index:1;top:75px;left:254px;width:216px;text-align:center;font-variant-numeric:tabular-nums}
+.readout h2{font-size:22px;line-height:32px;font-weight:450;color:#d5e6f1;letter-spacing:1.2px}
+.readout .value{display:flex;align-items:baseline;justify-content:center;gap:6px;margin-top:12px}
+.value b{font:500 73px/1 Bahnschrift,Arial;letter-spacing:-2px}
+.value small{font:400 23px/1 "Noto Sans SC",Arial;color:var(--cyan)}
+.readout p{color:#c0d3de;font-size:18px;line-height:26px;letter-spacing:.4px;margin-top:6px}
+.readout .value.ml b{font-size:66px}
+.halt{position:absolute;z-index:2;left:309px;top:275px;width:106px;height:106px;border-radius:50%;color:#ea9088}
+.halt:before{content:"";position:absolute;inset:12px;z-index:-1;border-radius:50%;border:1.5px solid #c9e0ee60;background:linear-gradient(#25333e8c,#12202b94)}
+.halt:after{content:"";width:26px;height:26px;border-radius:5px;background:currentColor}
+.halt:disabled{opacity:1}
+.halt:active:not(:disabled){filter:none;transform:scale(.94);color:#ffaaa2}
+.halt:active:not(:disabled):before{background:#46272ac4;border-color:#f39893bb}
+.halt.settled{color:var(--cyan)}
+.halt.settled:after{display:none}
+#screen .toast.failure{top:13px;min-height:56px;background:#371e20;color:#ffdfd1;border:1px solid #b75a52;font-size:18px}
+#screen .toast.failure svg{color:#ffb896}
+#screen .bar~.toast.failure{left:70px;right:19px}
+#screen .alertbox+.toast.failure{top:6px}
+#screen .outgoing{position:absolute;inset:0;pointer-events:none;z-index:3}
+#screen .outgoing button{pointer-events:none}
+.sim-controls{display:flex;gap:9px;margin-top:17px}
+.sim-controls .reset{margin:0;flex:1}
+#reject[aria-pressed=true]{border-color:#c9805a;background:#402519;color:#ffca99}
+</style>
+</head>
+<body>
+<main class="shell">
+ <div class="preview">
+  <div class="mast"><svg width="30" height="30" viewBox="0 0 30 30" stroke-width="2.4"><path d="M2 25 14.8 3 28 25H18L12 15M6 19h8"/></svg>AQUAFROST<small>480 × 480 &nbsp;/&nbsp; V0.3</small></div>
+  <div class="bezel"><div class="viewport"><div id="screen" aria-label="触控面板"></div></div></div>
+ </div>
+ <aside class="panel">
+  <div class="caption">CONTROL PANEL &nbsp; / &nbsp; 01</div>
+  <h1>净水制冰机</h1>
+  <div class="sim-title">页面预览</div>
+  <div class="sim" id="scenes"></div>
+  <div class="sim-title">模拟整机状态</div>
+  <div class="sim" id="faults"></div>
+  <div class="sim-title">报警预览</div>
+  <div class="sim" id="alarms"></div>
+  <div class="sim-controls"><button class="reset" id="reject" aria-pressed="false">模拟下次失败</button><button class="reset" data-scene="reset">恢复默认状态</button></div>
+  <p>可直接点击屏内控件。预览区仅模拟状态变化，不发送串口数据。切换预览会重置演示。</p>
+ </aside>
+</main>
+<script src="dispense.js?v=2"></script>
+<script>
+const el=id=>document.getElementById(id)
+const screenEl=el('screen')
+const icons={
+ wifi:'M2 8a15.2 15.2 0 0 1 20 0M5 11.5a10.6 10.6 0 0 1 14 0M8.3 15a5.5 5.5 0 0 1 7.4 0M12 18.8v.3',
+ weak:'M5 11.5a10.6 10.6 0 0 1 14 0M8.3 15a5.5 5.5 0 0 1 7.4 0M12 18.8v.3',
+ noWifi:'M3 3l18 18M2 8a15 15 0 0 1 2-1.5M8.5 5a15.2 15.2 0 0 1 13.5 3M5 11.5a10.6 10.6 0 0 1 3-2M13 9a10.6 10.6 0 0 1 6 2.5M8.3 15a5.5 5.5 0 0 1 5.2-1.2M12 18.8v.3',
+ sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4',
+ info:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM12 11v6m0-10v.3',
+ lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+ update:'M12 17V3m-5 5 5-5 5 5M4 15v5h16v-5',
+ water:'M12 2C9 7 4.7 11 4.7 15a7.3 7.3 0 0014.6 0C19.3 11 15 7 12 2Z M8 15a4 4 0 002.5 3.5',
+ ice:'M12 2 21 7v10l-9 5-9-5V7Z M3 7l9 5 9-5M12 12v10',
+ snow:'m4 13 5-2 3 4-2 5-7-2Z M14 13l4-1 3 5-6 3-2-3M10 7l2-4 4 2-1 4-4 1ZM4 6v1m16 0v1',
+ gear:'M9.5 4 10 2h4l.5 2 2.3 1.3 2-.5 2.1 3.5-1.5 1.6v4.2l1.5 1.6-2.1 3.5-2-.5-2.3 1.3-.5 2h-4l-.5-2-2.3-1.3-2 .5-2.1-3.5 1.5-1.6V9.9L3.1 8.3l2.1-3.5 2 .5ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z',
+ filter:'M6 5h12v14H6zM9 5V2h6v3M9 19v3h6v-3M9 9h6m-6 3h6m-6 3h3',
+ time:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
+ temp:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v8m6-12h2m-2 4h2',
+ plus:'M5 12h14M12 5v14',minus:'M5 12h14',right:'m9 5 7 7-7 7',back:'m15 5-7 7 7 7',
+ cold:'M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7M9 4l3 2 3-2M9 20l3-2 3 2M4 10l3-1-.5-3M20 14l-3 1 .5 3M4 14l3 1-.5 3M20 10l-3-1 .5-3',
+ heat:'M6 20C10 15 2 12 6 7M12 19C16 14 8 10 12 4M18 20c4-5-4-8 0-13',
+ wash:'M3 10a9 9 0 0 1 15-5l2 3m0-5v5h-5M21 14a9 9 0 0 1-15 5l-2-3m0 5v-5h5M12 8c-1.2 2-3 3.5-3 5a3 3 0 0 0 6 0c0-1.5-1.8-3-3-5Z',
+ play:'M6 4.5q0-2 2-.8l11 7.1q2 1.2 0 2.4L8 20.3q-2 1.2-2-.8Z',
+ stop:'M6 4h12q2 0 2 2v12q0 2-2 2H6q-2 0-2-2V6q0-2 2-2Z',
+ check:'m4 13 5 5L20 6',alert:'M10.3 4a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3ZM12 9v5m0 3v.2',
+ link:'M8 14 6 16a3 3 0 0 0 4 4l2-2M16 10l2-2a3 3 0 0 0-4-4l-2 2M3 3l18 18',
+ cup:'M5 5h14l-2 16H7ZM6 11q3-2 6 0t6 0'
+}
+const ico=(key,size=25,cls='')=>`<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[key]}" ${['play','stop'].includes(key)?'fill="currentColor" stroke="none"':''}/></svg>`
+const btn=(cmd,txt,cls='',label='',off=false)=>`<button type="button" data-cmd="${cmd}" class="${cls}" ${label?'aria-label="'+label+'"':''} ${off?'disabled':''}>${txt}</button>`
+const sceneMap={water:'常温水',hot:'高温确认',ice:'冰块',snow:'冰沙',settings:'设备设置',care:'清洗与保养',system:'系统设置'}
+const faults={dry:'缺水',empty:'冰仓无冰',low:'滤芯将到期',zero:'滤芯已到期',offline:'通信中断',full:'冰仓已满'}
+const alarms={alarm:'A01 漏水',heater:'A02 加热异常',sensor:'A03 温感异常',motor:'A04 电机异常'}
+for(const [id,list] of [['scenes',sceneMap],['faults',faults],['alarms',alarms]]){
+ el(id).innerHTML=Object.entries(list).map(([key,name])=>`<button data-scene="${key}">${name}</button>`).join('')
+}
+const temps=[5,25,...Array.from({length:66},(_,i)=>i+35)]
+const jobs={wash:'滤芯清洗',clean:'制冰机清洗'}
+const presets=[[5,'冰水'],[25,'常温'],[45,'45°'],[80,'80°'],[100,'100°']]
+let state,ticker,pending,tipTimer
+function reset(mode='water'){
+ cancelAnimationFrame(state?.frame)
+ el('reject').setAttribute('aria-pressed','false')
+ clearInterval(ticker);clearTimeout(pending);clearTimeout(tipTimer)
+ state={page:'home',kind:'water',ml:0,temp:25,ice:5,snow:8,active:'',cold:true,heat:true,making:true,ppc:82,ro:64,modal:'',fault:'',waiting:false,coldReady:true,
+  brightness:mode==='reset'?60:state?.brightness??60,wifi:mode==='reset'?true:state?.wifi??true}
+ if(mode==='ice'||mode==='snow')state.lastIce=state.kind=mode
+ if(mode==='hot'){state.temp=80;state.modal='hot'}
+ if(['care','settings','system'].includes(mode))state.page=mode
+ if(mode in faults||mode in alarms){
+  state.fault=mode
+  if(mode==='empty'||mode==='full')state.kind='ice'
+  if(mode==='low'||mode==='zero'){state.page='care';state.ppc=mode==='zero'?0:8}
+  else state.modal=mode
+ }
+ render()
+}
+function toast(msg){
+ clearTimeout(tipTimer)
+ screenEl.querySelector('.toast')?.remove()
+ screenEl.insertAdjacentHTML('beforeend',`<div role="status" class="toast">${ico('check',22)}${msg}</div>`)
+ tipTimer=setTimeout(()=>screenEl.querySelector('.toast')?.remove(),1550)
+}
+function home(){
+ const s=state,w=s.kind==='water',val=w?s.temp:s[s.kind]
+ const tab=(k,title,on)=>btn('tab-'+k,ico(k,24)+title,'mode'+(on?' on':''))
+ const sel=(id,caption,on)=>btn(id,caption,'opt'+(on?' on':''))
+ const left=Math.min(s.ppc,s.ro)
+ return `<section class="home">
+ <div class="top">${tab('water','取水',w)}${tab('ice','取冰',!w)}
+ ${btn('care',ico('filter',22)+left+'%','health'+(left<=10?' low':''),'滤芯寿命与清洗')}
+ ${btn('settings',ico('gear',28),'gear','设备设置')}</div>
+ <img class="art ${s.kind}" src="assets/${s.kind}.png" alt="">
+ <div class="metric">
+  <div class="label">${ico(w?'temp':'time',21)}${w?'设定水温':'出冰时长'}</div>
+  <div class="read ${val>99?'long':''}">${val}<span class="unit">${w?'°C':'秒'}</span></div>
+  <div class="stepper">${btn('minus',ico('minus',27),'','减少',val===(w?5:1))}${btn('plus',ico('plus',27),'','增加',val===(w?100:15))}</div>
+ </div>
+ <div class="options">${w?presets.map(([n,t])=>sel('temp-'+n,t,n===val)).join(''):['ice','snow'].map(k=>sel('form-'+k,ico(k,24)+(k==='ice'?'冰块':'冰沙'),k===s.kind)).join('')}</div>
+ ${w?btn('capacity','<span>水量</span><strong>'+(s.ml?s.ml+' mL':'连续')+'</strong>'+ico('right',17),'capacity'):''}
+ ${btn('start',ico('play',23)+(w?'开始出水':s.kind==='ice'?'取冰块':'取冰沙'),w?'action startWater':'action')}
+ </section>`
+}
+const titleBar=(title,dest)=>`<div class="bar">${btn(dest,ico('back',28),'back','返回')}<h2>${title}</h2></div>`
+function settings(){
+ const row=(id,key,title)=>btn('toggle-'+id,ico(key,29,key==='heat'?'red':'')+title+`<span class="hint">${state[id]?'已开启':'已关闭'}</span><span class="switch ${state[id]?'yes':''}"></span>`,'row')
+ const link=(id,icon,title,subtitle)=>btn(id,ico(icon,29)+'<span>'+title+'<small>'+subtitle+'</small></span>'+ico('right',22),'row')
+ return titleBar('设备设置','home')+'<div class="settings device-options">'+
+ row('cold','cold','制冷')+row('heat','heat','制热')+row('making','ice','制冰')+'</div>'+
+ '<div class="settings device-links">'+link('more','wash','清洗与保养','查看滤芯寿命，启动清洗')+
+ link('system','gear','系统设置','Wi-Fi、屏幕亮度、版本信息')+'</div>'
+}
+function systemSettings(){
+ const jump=(key,icon,title,value)=>btn(key,ico(icon,29)+title+'<span class="hint">'+value+'</span>'+ico('right',22),'row')
+ return titleBar('系统设置','settings')+'<div class="system-page">'+
+ jump('wifi','wifi','Wi-Fi',state.wifi?'未连接':'已关闭')+
+ `<div class="light-control">
+  <div class="light-bar">
+   ${ico('sun',30)}<label for="brightness">屏幕亮度</label>
+   <output for="brightness"><span id="lightValue"></span><small>%</small></output>
+   <input id="brightness" type="range" min="0" max="100" step="1" value="${state.brightness}">
+  </div>
+ </div>`+
+ jump('version','info','版本信息','V0.3')+'</div>'
+}
+// 亮度只作用于屏内预览。0% 保留最低可见亮度，60% 对应原型的原始配色。
+function previewBrightness(value){
+ const slider=el('brightness')
+ const gain=value<=60?0.4+value/100:1+(value-60)/250
+ screenEl.style.filter=value===60?'':'brightness('+gain+')'
+ if(!slider)return
+ slider.parentElement.style.setProperty('--fill',value+'%')
+ slider.setAttribute('aria-valuetext',value+'%')
+ el('lightValue').textContent=value
+}
+// 拖动时只更新预览，松手后在本次演示中记住亮度。
+screenEl.addEventListener('input',event=>{
+ if(event.target.id==='brightness')previewBrightness(event.target.valueAsNumber)
+})
+screenEl.addEventListener('change',event=>{
+ if(event.target.id==='brightness')state.brightness=event.target.valueAsNumber
+})
+// 无线网络仅用于预览开关和列表，不连接设备、不读取网络信息。
+function wifiPage(){
+ const header=titleBar('Wi-Fi','system')+
+ '<div class="settings wireless">'+btn('radio',ico('wifi',29)+'Wi-Fi<span class="switch '+(state.wifi?'yes':'')+'"></span>','row','Wi-Fi')+'</div>'
+ if(!state.wifi)return header+'<div class="radio-off">'+ico('noWifi',58)+'Wi-Fi 已关闭</div>'
+ const networks=['AquaFrost_2.4G','Home_WiFi','Guest']
+ return header+'<h3 class="network-heading">示例网络</h3><div class="settings networks">'+
+ networks.map((name,i)=>'<div class="row">'+ico(i===2?'weak':'wifi',26)+name+ico('lock',21)+'</div>').join('')+
+ '</div><p class="reserved">仅供预览，暂不支持连接</p>'
+}
+function versionPage(){
+ const row=(title,value)=>'<div class="row">'+title+'<b>'+value+'</b></div>'
+ return titleBar('版本信息','system')+
+ `<div class="version-banner">
+  <svg width="57" height="57" viewBox="0 0 30 30" stroke-width="2.4" aria-hidden="true"><path d="M2 25 14.8 3 28 25H18L12 15M6 19h8"/></svg>
+  <div><strong>AQUAFROST</strong><p>净水制冰机</p></div>
+ </div><div class="settings versions">${row('显示板型号','SAT62455')}${row('界面版本','V0.3')}${row('固件版本','--')}</div>
+ <div class="ota"><div><strong>OTA 升级</strong><small>暂未开放</small></div>
+ <button type="button" disabled>${ico('update',23)}检查更新</button></div>`
+}
+function care(){
+ const f=(key,name)=>`<div class="filter ${state[key]<=10?'low':''}"><div>${ico('filter',20)}${name}</div>
+ <strong>${state[key]}<small>%</small></strong>
+ <div class="track"><div style="width:${state[key]}%"></div></div></div>`
+ return titleBar('清洗与保养',state.more?'settings':'home')+
+ '<div class="caretitle">滤芯剩余寿命'+(state.ppc<=10?'<span class="hint low">PPC 滤芯'+(state.ppc?'即将到期':'已到期，请更换')+'</span>':'')+'</div>'+
+ '<div class="life">'+f('ppc','PPC 滤芯')+f('ro','RO 滤芯')+'</div><div class="settings wash">'+
+ btn('wash',ico('wash',27)+'滤芯清洗<span class="hint">1 分钟</span>'+ico('right',22),'row')+
+ btn('clean',ico('ice',27)+'制冰机清洗<span class="hint">2 分钟</span>'+ico('right',22),'row')+'</div>'
+}
+function modal(){
+ const s=state
+ if(s.modal==='capacity')return home()+volumeSheet()
+ const info={
+  hot:['heat','高温出水',`确认取 ${s.temp} °C 热水？`,(s.ml?'定量 '+s.ml+' mL，达到水量后停止。':'连续出水，请手动停止。')+'\n请将杯子放稳，注意高温。','hot','确认出水'],
+  wash:['wash','预计 1 分钟','开始滤芯清洗？','请准备好接水容器。\n清洗不会重置滤芯寿命。','','开始清洗'],
+  clean:['ice','预计 2 分钟','开始制冰机清洗？','清洗时无法取水或取冰。\n请准备好接水容器。','','开始清洗'],
+  dry:['water','N01  ·  缺水提示','请补充原水','出水和清洗暂不可用。\n补水后可继续使用。','hot'],
+  empty:['ice','冰仓状态','暂时没有冰块',s.making?'正在制冰，请稍后再取。':'请先在设备设置中开启制冰。',''],
+  full:['ice','N02  ·  冰仓状态','冰仓已满','制冰已暂停，可正常取冰。\n冰量减少后将自动恢复制冰。',''],
+  alarm:['alert','A01  ·  设备报警','检测到漏水','取水、取冰和清洗已锁定。\n请排查漏水原因。','error'],
+  heater:['heat','A02  ·  设备报警','加热异常','取水、取冰和清洗已锁定。\n请检查加热模块。','error'],
+  sensor:['temp','A03  ·  设备报警','温度传感器异常','取水、取冰和清洗已锁定。\n请检查温度传感器。','error'],
+  motor:['ice','A04  ·  设备报警','出冰电机异常','取水、取冰和清洗已锁定。\n请检查出冰机构。','error'],
+  offline:['link','通信中断','整机连接已断开','设备状态未知，操作已锁定。\n正在尝试重新连接…',''],
+  heat:['heat','制热未开启','暂时无法取热水','请在设备设置中开启制热。','hot'],
+  cold:['cold','制冷未开启','暂时无法取冰水','请在设备设置中开启制冷。',''],
+  cooling:['cold','冷水未就绪','正在制冷','冰水就绪后即可取用。','']
+ }[s.modal]
+ const [icon,tag,headline,copy,theme,confirm]=info
+ let buttons=btn('dismiss','知道了','action')
+ if(confirm)buttons=btn('dismiss','取消','action alt')+btn('confirm',confirm,'action')
+ if(s.modal in alarms||s.modal==='offline')buttons=btn('dismiss',s.modal in alarms?'等待故障解除':'等待重新连接','action alt','',true)
+ if(s.modal==='cold'||s.modal==='heat'||(s.modal==='empty'&&!s.making))buttons=btn('dismiss','返回','action alt')+btn('settings','设备设置','action')
+ return `<div class="alertbox ${theme}"><div class="badge">${ico(icon,44)}</div><div class="tag">${tag}</div><h2>${headline}</h2><p>${copy}</p><div class="dialogbuttons">${buttons}</div></div>`
+}
+function volumeSheet(){
+ const amount=v=>btn('volume-'+v,v?v+'<small>mL</small>':'连续出水','opt'+(state.ml===v?' on':''))
+ return `<div class="volumeSheet" role="dialog" aria-label="选择水量">
+ <section><div class="sheetTitle"><h2>选择水量</h2>${btn('dismiss',ico('plus',28),'','关闭')}</div>
+ <div class="amounts">${[0,150,250,350,500].map(amount).join('')}</div></section></div>`
+}
+const taskNames={water:'出水',ice:'取冰块',snow:'取冰沙'}
+const stopName=k=>k==='water'?'停止出水':'停止出冰'
+function dispensePage(k){
+ const s=state,w=k==='water',fixed=w&&s.ml
+ const name=w?(fixed?'定量出水':'连续出水'):k==='ice'?'取冰块':'取冰沙'
+ return `<section class="dispense">
+  <canvas width="720" height="720" aria-hidden="true"></canvas>
+  <div class="readout"><h2>${name}</h2>
+   <div class="value${fixed?' ml':''}"><b>${fixed?0:w?'--':s[k]}</b><small>${fixed?'mL':w?'°C':'秒'}</small></div>
+   ${fixed?'<p>共 '+s.ml+' mL</p>':''}
+  </div>
+  ${btn('stop','','halt',stopName(k))}
+ </section>`
+}
+// 操作控件先退场，启动键就近过渡为停止键，整个过程中停止热区都有效。
+function changeScene(before,after,returning=false){
+ const animate=(node,from,to,duration,delay=0)=>node?.animate([from,to],{duration,delay,fill:'backwards',easing:'cubic-bezier(.22,.65,.22,1)'})
+ before.classList.add('outgoing')
+ before.inert=true
+ screenEl.appendChild(before)
+ const fade=animate(before,{opacity:1},{opacity:0},returning?230:250)
+ fade.onfinish=()=>before.remove()
+ if(returning){
+  animate(after.querySelector('.metric'),{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'},260)
+  return
+ }
+ const play=before.querySelector('[data-cmd="start"],[data-cmd="confirm"]')
+ if(play){
+  const dx=362-(play.offsetParent.offsetLeft+play.offsetLeft+play.offsetWidth/2)
+  animate(play,{transform:'none',opacity:1},{transform:'translate('+dx+'px,-97px) scale(.32,.84)',opacity:0,borderRadius:'80px'},220)
+ }
+ for(const n of before.querySelectorAll('.stepper,.options,.top,.capacity,.dialogbuttons .alt')){
+  animate(n,{transform:'none'},{transform:'translateY(15px)',opacity:0},140)
+ }
+ animate(after.querySelector('.readout'),{opacity:0,transform:'translateY(9px)'},{opacity:1,transform:'none'},230,50)
+ animate(after.querySelector('.halt'),{opacity:0,transform:'scale(.82)'},{opacity:1,transform:'none'},165,70)
+}
+function openPour(k){
+ const s=state
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+ const old=screenEl.firstElementChild
+ const failed=consumeFailure()
+ const w=k==='water',fixed=w&&s.ml
+ // 水量在此由原型模拟，板端应读取 31 上报的累计值。
+ const rate=25
+ const duration=w?(fixed?s.ml/rate:Infinity):s[k]
+ clearTimeout(tipTimer)
+ s.modal=''
+ s.phase='opening'
+ screenEl.innerHTML=dispensePage(k)
+ const panel=screenEl.firstElementChild
+ const select=q=>panel.querySelector(q)
+ const action=select('.halt'),number=select('.value b')
+ const paint=createFlow(select('canvas'),k,screenEl.classList.contains('warm'))
+ let started=null,closed=null,last=-Infinity
+ function draw(now){
+  if(state!==s||!panel.isConnected)return
+  const elapsed=started===null?0:Math.max(0,(now-started)/1000)
+  const tail=closed===null?0:Math.max(0,(now-closed)/1000)
+  const spent=Math.min(duration,Math.max(0,elapsed-tail))
+  if(started!==null&&elapsed>=duration&&closed===null)return end(false)
+  const volume=fixed?Math.min(s.ml,Math.floor(spent*rate)):0
+  const temperature=s.temp-Math.min(Math.max(0,s.temp-25),Math.max(0,3-Math.floor(spent)))
+  const value=fixed?volume:w?temperature:Math.ceil(duration-spent)
+  if(started!==null&&number.textContent!==String(value))number.textContent=value
+  if(!reduced||last===-Infinity||fixed)paint(elapsed,tail,fixed?volume/s.ml:null,reduced)
+  last=now
+  if(!reduced||closed===null)s.frame=requestAnimationFrame(frame)
+ }
+ function frame(now){
+  if(now-last>=(reduced?125:1000/36)||closed===null&&now>=started+duration*1000)draw(now)
+  else s.frame=requestAnimationFrame(frame)
+ }
+ function end(stopped){
+  clearTimeout(pending)
+  cancelAnimationFrame(s.frame)
+  closed=performance.now()
+  s.phase='ended'
+  s.active=''
+  action.disabled=true
+  action.classList.add('settled')
+  action.setAttribute('aria-label',stopped?'已停止':'已完成')
+  action.innerHTML=ico('check',46)
+  screenEl.querySelector('.failure')?.remove()
+  draw(closed)
+  pending=setTimeout(()=>{
+   cancelAnimationFrame(s.frame)
+   s.phase='';s.stopPour=null
+   render()
+   if(!reduced)changeScene(panel,screenEl.firstElementChild,true)
+  },reduced?180:470)
+ }
+ // 提前停止时撤销模拟启动回调，避免停止后又收到过期确认。
+ s.stopPour=()=>{
+  if(s.phase==='ended'||s.phase==='stopping')return
+  clearTimeout(pending)
+  const reject=started!==null&&consumeFailure()
+  screenEl.querySelector('.failure')?.remove()
+  s.phase='stopping'
+  action.disabled=true
+  pending=setTimeout(()=>{
+   if(reject){
+    s.phase='running'
+    action.disabled=false
+    failure(stopName(k))
+    return
+   }
+   end(true)
+  },started===null?70:170)
+ }
+ if(!reduced)changeScene(old,panel)
+ pending=setTimeout(()=>{
+  if(failed){
+   s.phase='';s.stopPour=null
+   render()
+   failure(taskNames[k])
+   return
+  }
+  started=performance.now()
+  s.phase='running';s.active=k
+  draw(started)
+ },260)
+}
+function progress(){
+ const s=state
+ const caption=s.active==='wash'?'滤芯清洗中':'制冰机清洗中'
+ const note='清洗期间暂停取水和取冰'
+ return `<div class="progress"><h2>${caption}</h2>
+ <div class="dial"><svg width="238" height="238" viewBox="0 0 238 238" stroke-linecap="round">
+ <circle cx="119" cy="119" r="111" stroke="#22303b" stroke-width="9"/>
+ <circle cx="119" cy="119" r="111" stroke-width="9" pathLength="100" stroke-dasharray="${100*s.left/s.total} 100"/></svg>
+ <div class="hint">剩余时间</div><div class="read">${s.left}<span class="unit">秒</span></div>
+ </div><div class="detail">${note}</div>
+ ${btn('stop',ico('stop',23)+'停止清洗','action full stop','',s.waiting)}</div>`
+}
+function render(){
+ const s=state
+ screenEl.classList.toggle('warm',s.modal==='hot'||((!s.modal||s.modal==='capacity')&&s.page==='home'&&s.kind==='water'&&s.temp>=60))
+ const pages={home,settings,care,system:systemSettings,wifi:wifiPage,version:versionPage}
+ screenEl.innerHTML=s.modal?modal():s.active?progress():pages[s.page]()
+ previewBrightness(s.brightness)
+ if(s.page==='wifi'){
+  const toggle=screenEl.querySelector('[data-cmd="radio"]')
+  toggle.setAttribute('role','switch')
+  toggle.setAttribute('aria-checked',String(s.wifi))
+ }
+ if(s.modal==='capacity')screenEl.querySelector('.home').inert=true
+ const scene=s.page==='home'?s.kind:['wifi','version'].includes(s.page)?'system':s.page
+ document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('active',b.dataset.scene===(s.fault||s.modal||scene)))
+}
+function consumeFailure(){
+ const reject=el('reject')
+ const armed=reject.getAttribute('aria-pressed')==='true'
+ reject.setAttribute('aria-pressed','false')
+ return armed
+}
+function failure(name){
+ clearTimeout(tipTimer)
+ screenEl.querySelector('.toast')?.remove()
+ screenEl.insertAdjacentHTML('beforeend',`<div role="alert" class="toast failure">${ico('alert',22)}${name}失败，整机未接受指令</div>`)
+ tipTimer=setTimeout(()=>screenEl.querySelector('.failure')?.remove(),4000)
+}
+function request(action,label){
+ const failed=consumeFailure()
+ screenEl.querySelector('.failure')?.remove()
+ state.waiting=true
+ pending=setTimeout(()=>{
+  state.waiting=false
+  if(failed){failure(label);return}
+  action()
+  render()
+ },180)
+}
+function finish(stopped){
+ clearInterval(ticker)
+ const title=jobs[state.active]
+ state.active=''
+ render()
+ if(!stopped)toast(title+'完成')
+}
+function startTask(k){
+ if(state.fault==='dry'&&['water','wash','clean'].includes(k)){state.modal='dry';render();return}
+ if(k in taskNames)return openPour(k)
+ request(()=>{
+  const s=state
+  s.modal=''
+  s.active=k
+  s.total=s.left={wash:60,clean:120}[k]
+  const end=performance.now()+s.total*1000
+  ticker=setInterval(()=>{
+   if(s.waiting)return
+   const left=Math.ceil((end-performance.now())/1000)
+   if(left<=0)finish(false)
+   else if(left!==s.left){s.left=left;render()}
+  },100)
+ },jobs[k])
+}
+function operate(cmd){
+ const s=state
+ if(s.phase){if(cmd==='stop')s.stopPour();return}
+ if(s.waiting)return
+ const [key,arg]=cmd.split('-')
+ switch(key){
+ case 'tab':s.kind=arg==='water'?'water':s.lastIce||'ice';break
+ case 'form':s.lastIce=s.kind=arg;break
+ case 'capacity':s.modal='capacity';break
+ case 'volume':s.ml=Number(arg);s.modal='';break
+ case 'temp':s.temp=Number(arg);break
+ case 'plus':case 'minus':{
+  const step=key==='plus'?1:-1
+  if(s.kind==='water')s.temp=temps[temps.indexOf(s.temp)+step]
+  else s[s.kind]+=step
+  break
+ }
+ case 'radio':s.wifi=!s.wifi;break
+ case 'home':case 'settings':case 'care':case 'more':case 'system':case 'wifi':case 'version':
+  s.page=key==='more'?'care':key;s.more=key==='more';s.modal='';break
+ case 'toggle':request(()=>{
+   s[arg]=!s[arg]
+   if(arg==='cold'){
+    s.coldReady=false
+    if(s.cold)setTimeout(()=>{if(state===s&&s.cold){s.coldReady=true;if(s.modal==='cooling'){s.modal='';render()}}},3000)
+   }
+  },({cold:'制冷',heat:'制热',making:'制冰'})[arg]+(s[arg]?'关闭':'开启'));return
+ case 'start':
+  if(s.kind==='water'){
+   if(s.temp===5&&!s.cold)s.modal='cold'
+   else if(s.fault==='dry')s.modal='dry'
+   else if(s.temp===5&&!s.coldReady)s.modal='cooling'
+   else if(s.temp>=35&&!s.heat)s.modal='heat'
+   else if(s.temp>=60)s.modal='hot'
+   else return startTask('water')
+  }else if(s.fault==='empty')s.modal='empty'
+  else return startTask(s.kind)
+  break
+ case 'wash':case 'clean':s.modal=s.fault==='dry'?'dry':key;break
+ case 'dismiss':s.modal='';break
+ case 'confirm':return startTask(s.modal==='hot'?'water':s.modal)
+ case 'stop':
+  if(consumeFailure()){failure('停止清洗');return}
+  s.waiting=true
+  pending=setTimeout(()=>{s.waiting=false;finish(true)},220);return
+ }
+ render()
+}
+document.addEventListener('click',e=>{
+ if(e.target.classList.contains('volumeSheet')){operate('dismiss');return}
+ const b=e.target.closest('button')
+ if(!b||b.disabled)return
+ if(b.id==='reject'){b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true');return}
+ if(b.dataset.scene)reset(b.dataset.scene)
+ else if(b.dataset.cmd)operate(b.dataset.cmd)
+})
+function resize(){
+ const factor=Math.min(1,(innerWidth-44)/480)
+ screenEl.style.transform='scale('+factor+')'
+ screenEl.parentElement.style.width=screenEl.parentElement.style.height=(480*factor)+'px'
+}
+window.addEventListener('resize',resize)
+resize()
+reset()
+</script>
+</body>
+</html>
