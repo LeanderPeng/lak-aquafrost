@@ -1,0 +1,3 @@
+[submodule "third_party/lvgl_app_kit"]
+	path = third_party/lvgl_app_kit
+	url = https://github.com/LeanderPeng/lvgl_app_kit.git
