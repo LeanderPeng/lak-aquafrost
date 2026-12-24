@@ -384,6 +384,69 @@ ice.c.o     T ice_seconds
 
 只要链接能找到相应实现或建立合法的动态库引用，看到 `U` 就很正常。遗漏了提供实现的目标文件或库，才可能出现上一节的 `undefined reference`。
 
+#### 对照实验：只声明、调用、定义各留下什么记录？
+
+**先选定目标文件，再选定函数名。** 同一份 `main.o` 可以定义 `main`，同时引用另一个文件中的 `get_temperature`。读 `nm` 时，每一行描述一对“目标文件与符号”的关系。
+
+在新的空练习目录里准备以下两个文件，避免覆盖产品入口。
+
+**main.c**
+
+```c
+int get_temperature(void);           /* 声明：告诉编译器调用方式 */
+
+int main(void)
+{
+    int temp = get_temperature();    /* 调用：需要外部实现 */
+    return temp;
+}
+```
+
+**sensor.c**
+
+```c
+int get_temperature(void)            /* 定义：这里有函数体 */
+{
+    return 45;
+}
+```
+
+在 Linux 上分别编译，再查看两个目标文件中的相关符号。
+
+```bash
+gcc -std=c99 -O0 -c main.c -o main.o
+gcc -std=c99 -O0 -c sensor.c -o sensor.o
+nm -A main.o sensor.o | grep -E ' (main|get_temperature)$'
+```
+
+实测结果如下。先从左到右读文件名、字母和函数名，暂时忽略地址。
+
+```text
+main.o:                 U get_temperature
+main.o:0000000000000000 T main
+sensor.o:0000000000000000 T get_temperature
+```
+
+| 观察对象 | 含义 |
+|---|---|
+| `main.o → T main` | 这里有 `main` 的函数体 |
+| `main.o → U get_temperature` | 这里调用了 `get_temperature`，需要别处提供定义 |
+| `sensor.o → T get_temperature` | 这里提供了 `get_temperature` 的函数体 |
+
+**再验证一次重新链接。** 在普通交互式 Bash 中执行下面三行。`main` 用返回值传递实验数字，没有打印文字。紧跟在程序后面的 `echo $?` 才会显示上条命令的退出状态。这里特意用非零退出状态做实验，正常应用一般用 0 表示成功。
+
+```bash
+gcc main.o sensor.o -o demo
+./demo
+echo $?
+```
+
+1. 初次链接，读到 45。
+2. 把 `sensor.c` 中的 45 改为 60，只重跑编译 `sensor.o` 的命令，再运行原来的 `./demo` 并检查退出状态，仍然读到 45。
+3. 重新执行上面三行，读到 60。
+
+**最后去掉调用。** 保留 `main.c` 第一行声明，将 `main` 的函数体改成只执行 `return 0;`。重新编译 `main.o` 后运行 `nm main.o`，实测只剩下 `T main`。在这次实验中，单独写声明并没有产生对 `get_temperature` 的引用。
+
 ### 6.2 puts 是什么函数？
 
 `puts` 是 `<stdio.h>` 声明的 C 标准库函数。它将字符串写到标准输出，然后自动追加一个换行符。它不处理 `%d` 等格式占位符。
