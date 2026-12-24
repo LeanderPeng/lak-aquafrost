@@ -240,10 +240,203 @@ cc -std=c99 -c same.c -o same.o
 
 把 `service.h` 写进 `add_executable` 的源文件列表并不会自动把 `service.c` 加入目标。可以直接加入 `service.c`，也可以链接一个已经包含该实现的库。
 
-## 5. 本节动手题
+## 5. 增量构建：为什么改了 water.c 还要重新链接？
+
+先做一个预测。假设旧程序显示 150 mL，现在把出水函数改成返回 250。如果只更新它的目标文件，立刻运行原来的程序，能看到哪个数值？
+
+### 5.1 准备三个独立编译的文件
+
+在新的空练习目录里创建下面四个文件。这是一个数值实验，代码没有连接设备。
+
+**CMakeLists.txt**
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(AquaFrost LANGUAGES C)
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+add_executable(aquafrost main.c water.c ice.c)
+```
+
+**main.c**
+
+```c
+#include <stdio.h>
+
+int water_ml(void);
+int ice_seconds(void);
+
+int main(void)
+{
+    printf("water=%d mL, ice=%d s\n", water_ml(), ice_seconds());
+    return 0;
+}
+```
+
+**water.c**
+
+```c
+int water_ml(void)
+{
+    return 150;
+}
+```
+
+**ice.c**
+
+```c
+int ice_seconds(void)
+{
+    return 8;
+}
+```
+
+上面的函数声明集中写在 `main.c`，便于观察三个源文件的依赖。正式模块可以把对外声明放进相应的头文件。
+
+### 5.2 从空目录到第一次运行
+
+```bash
+cmake -S . -B build -G "Unix Makefiles"
+cmake --build build
+./build/aquafrost
+cmake --build build
+```
+
+第一次构建编译三个源文件并链接，程序输出 `water=150 mL, ice=8 s`。第二次没有改文件，实测只显示 `[100%] Built target aquafrost`。
+
+```text
+main.c  ──→ main.c.o  ─┐
+water.c ──→ water.c.o ─┼──→ aquafrost
+ice.c   ──→ ice.c.o   ─┘
+```
+
+每条箭头表示一种构建依赖。在这个 Makefile 工程里，Make 根据依赖关系、文件是否存在和修改时间等条件判断是否需要重建。例如 `water.c.o` 缺失，或者 `water.c` 比 `water.c.o` 新，都会触发编译。头文件和编译选项的变化也可能触发重建。
+
+节省时间来自复用仍有效的产物。Make 无需先重新编译一遍来判断新旧目标文件内容是否相同。
+
+### 5.3 故意停在链接之前
+
+只将 `water.c` 中的 `return 150;` 改为 `return 250;` 并保存。下面的 `water.o` 是本例 Unix Makefiles 生成器提供的单文件构建目标，实际产物位于 `build/CMakeFiles/aquafrost.dir/water.c.o`。其他生成器的目标名可能不同。
+
+```bash
+cmake --build build --target water.o
+./build/aquafrost
+```
+
+此时新的 `water.c.o` 已经生成。再次运行旧程序，仍然看到 150，因为上次链接时已经将旧的出水函数实现放进了可执行文件。它运行时不会回到构建目录中重新读取 `water.c.o`。
+
+再执行完整的目标构建。
+
+```bash
+cmake --build build
+./build/aquafrost
+```
+
+这次 Make 发现 `water.c.o` 比 `aquafrost` 新，执行链接。两份未变化的目标文件可以直接复用。
+
+| 操作 | 本次重编的源文件 | 本次重新链接 | 实测出水量 |
+|---|---|---|---|
+| 从空目录第一次构建 | main.c、water.c、ice.c | 是 | 150 mL |
+| 没改文件，再构建 | 无 | 否 | 150 mL |
+| 改成 250，只构建 water.o | water.c | 否 | 150 mL |
+| 接着构建完整程序 | 无 | 是 | 250 mL |
+
+日常改完代码，直接执行一次 `cmake --build build` 就能完成必要的编译和链接。本例拆成两条命令，便于看见中间状态。
+
+**可选实验**　在临时练习目录运行 `touch water.c`，再执行 `cmake --build build`。本机实测，即使源码内容未变，更新时间戳也让 Make 重新编译了 `water.c` 并重新链接。此次前后的目标文件和程序内容分别相同。
+
+### 5.4 如果整个 build 目录丢了
+
+只要源码和构建配置保存在构建目录之外，就可以重新生成。用一个新的空目录即可验证，无需删除旧目录。
+
+```bash
+cmake -S . -B build-fresh
+cmake --build build-fresh
+./build-fresh/aquafrost
+```
+
+第一行配置和生成构建规则，第二行编译与链接，第三行运行。曾经通过命令行指定的工具链、后端等非默认选项，需要在新目录重新提供。
+
+## 6. 怎样读懂 nm 中的 U puts？
+
+### 6.1 用自己写的函数理解符号
+
+普通的跨文件函数调用中，编译器和链接器需要通过名字把调用与定义对应起来。这些用于识别函数的名字就是符号的一种。`nm` 可以查看目标文件记录的符号。
+
+在第 5 节的练习目录中运行以下命令。
+
+```bash
+nm -A build/CMakeFiles/aquafrost.dir/*.o | grep -E 'water_ml|ice_seconds'
+```
+
+省去目录前缀和地址后，可以读到以下信息。
+
+```text
+main.c.o    U water_ml
+water.c.o   T water_ml
+main.c.o    U ice_seconds
+ice.c.o     T ice_seconds
+```
+
+- **U（Undefined）** 表示当前文件引用了这个符号，但没有在当前文件中给出定义。这里的 `main.c.o` 要调用 `water_ml`。
+- **T（Text）** 表示当前文件在代码段中定义了这个全局符号。这里的 `water.c.o` 提供了 `water_ml` 的实现。
+
+只要链接能找到相应实现或建立合法的动态库引用，看到 `U` 就很正常。遗漏了提供实现的目标文件或库，才可能出现上一节的 `undefined reference`。
+
+### 6.2 puts 是什么函数？
+
+`puts` 是 `<stdio.h>` 声明的 C 标准库函数。它将字符串写到标准输出，然后自动追加一个换行符。它不处理 `%d` 等格式占位符。
+
+```c
+printf("AquaFrost started\n");
+puts("AquaFrost started");
+```
+
+这两行分别执行时，输出的文字和换行相同。若写成 `puts("AquaFrost started\n")`，字符串里已有一个换行，`puts` 又会追加一个换行，因此多出一行空白。
+
+### 6.3 为什么写了 printf，却看到 puts？
+
+下面回到产品的单文件练习。本次 `main.c` 中有五条输出固定字符串的 `printf` 调用，均以换行结尾且没有使用返回值。在当前 GCC 环境下，编译器把这些调用转换成了产生相同输出的 `puts` 调用。具体转换取决于源码、工具链和编译选项。
+
+取其中一条实际代码，下面两行分别输出相同的内容。第二行保留字符串中的一个换行，另一个交给 `puts` 追加。
+
+```c
+printf("AquaFrost started successfully\n\n");
+puts("AquaFrost started successfully\n");
+```
+
+为独立复现，把以下代码保存到另一个空目录的 `main.c`。也可以直接对现有单文件练习运行后面的只读命令。
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+    printf("AquaFrost started successfully\n\n");
+    return 0;
+}
+```
+
+下面让 GCC 把汇编文本写到标准输出，观察调用的函数名。命令不会改写原有构建文件。
+
+```bash
+cc -std=c99 -S main.c -o - | grep -E 'puts|printf'
+cc -std=c99 -fno-builtin-printf -S main.c -o - | grep -E 'puts|printf'
+```
+
+本机第一条显示对 `puts` 的调用，第二条显示对 `printf` 的调用。`-fno-builtin-printf` 只用于这次对照实验，无需改产品的 CMake 配置。
+
+对产品原始练习另行生成两份目标文件后，`nm` 分别显示 `U puts` 和 `U printf`。链接运行后，两份程序的输出逐字节相同。五次调用只需要引用同一个函数名，因此 `nm` 中只列出一条对应的未定义符号。
+
+本机可执行文件使用动态链接，依赖 `libc.so.6`。即使在最终程序的动态符号表里仍然看到 `U puts`，也可以正常运行，运行时会由 C 标准库提供实现。
+
+## 7. 本节动手题
 
 1. 在现有 AquaFrost 工程根目录中读取 `link.txt`。指出哪一项是链接输入，哪一项指定输出文件名。
 2. 假设出水和出冰函数都写好了，只有 `main.c` 定义 `main`。请写一条 CMake 命令，把三个文件构建成一个名为 `aquafrost` 的程序。
 3. 如果两个模块各自定义了一个同名的普通全局函数 `reset_device`，并被链接到同一个程序，预期在哪个阶段看到什么错误？
+4. 如果只把 water.c 中的 250 改回 150，完成一次完整构建时，会执行哪一次编译、哪一次链接？
+5. 如果一个目标文件同时有 `T main` 和 `U puts`，两条记录分别说明什么？能仅凭它们断定链接会失败吗？
 
-**验证边界**　已在 Linux 主机用独立构建目录运行 AquaFrost 的 C 入口，并在临时目录复现以上三组对照。未链接 LAK，也未进行显示板或串口验证。
+**验证边界**　已在 Linux 主机用独立构建目录运行 AquaFrost 的 C 入口，并在临时目录验证重复定义、增量构建、重新链接和 GCC 函数调用转换。未链接 LAK，也未进行显示板或串口验证。
