@@ -130,4 +130,54 @@ nm build-924/aquafrost | grep ' comm_ringbuffer_size$'
 2. 产品写了 `PRIVATE`，为什么 `main.c` 仍能用 `#include "comm_ringbuffer.h"`？具体是哪一行配置提供了搜索目录？
 3. 保留链接配置和头文件，仅删除刚加的函数调用。假设没有其他引用，重新构建后，`link.txt` 中的库名和程序中的函数符号分别会怎样？
 
+## 6. 练习复盘　缺头文件、链接库和最终符号怎样分开看？
+
+### 为什么只构建了通信库？
+
+从 `aquafrost` 沿 CMake 声明的依赖往下找，只能到达 `lak_comm`，没有通向 LVGL 的路径。构建系统根据这份依赖关系安排工作。即使把应用中唯一一次通信函数调用删掉，`target_link_libraries(aquafrost PRIVATE lak_comm)` 仍然有效。
+
+### 如果通信库把头文件目录从 PUBLIC 改成 PRIVATE
+
+留意两处命令的第一个参数。产品的 `target_link_libraries` 设置谁使用通信库，通信库的 `target_include_directories` 设置谁能获得头文件搜索目录。本次只在临时副本中修改后一处，保留产品代码中的 `#include "comm_ringbuffer.h"`，也没有另外添加搜索路径。
+
+| 编译哪个文件 | 头文件目录为 PUBLIC | 改成 PRIVATE 后 |
+|---|---|---|
+| 通信库的 `comm_ringbuffer.c` | 有 `-I.../communication/include` | 仍有该目录，能编译 |
+| 应用的 `main.c` | 有同一个目录 | 缺少该目录，处理 `#include` 时失败 |
+
+在全新目录中构建，先成功生成了 `liblak_comm.a`，接下来构建应用时出现下面的错误。
+
+```text
+fatal error: comm_ringbuffer.h: No such file or directory
+```
+
+处理 `#include` 属于预处理，发生在生成 `main.c.o` 之前。此时没有新的 `main.c.o` 可供链接，应用的链接命令还没执行。对照上节的 `undefined reference`，那一次编译器看到了声明，也已经生成了目标文件，最后才因为缺少实现而链接失败。
+
+### 如果只删除调用，保留头文件和 CMake 配置
+
+把通信库的头文件目录保持为 `PUBLIC`。仅删除调用 `comm_ringbuffer_size(NULL)` 的整行 `printf`，确保应用没有其他地方引用通信库。先预测下表三列，再检查结果。
+
+| 场景 | 磁盘上的 `liblak_comm.a` | 本次应用链接命令含库名 | 应用中有 `T comm_ringbuffer_size` |
+|---|---|---|---|
+| 有调用，全新构建 | 新生成 | 有 | 有 |
+| 删除调用，在原目录增量构建 | 复用已有库 | 有 | 无 |
+| 删除调用，换全新目录构建 | 新生成 | 有 | 无 |
+
+三次的 `link.txt` 逐字节相同。变化在 `main.c.o` 内部。删除调用后，`U comm_ringbuffer_size` 消失，链接器无须为了这个引用从静态库中取出 `comm_ringbuffer.c.o`。本例中没有其他引用要求取出该成员。
+
+可以用下面三条只读命令观察正常版本，再在练习副本中删除调用、重新构建并对比。
+
+```bash
+grep '^C_INCLUDES' build-924/CMakeFiles/aquafrost.dir/flags.make
+cat build-924/CMakeFiles/aquafrost.dir/link.txt
+nm -A build-924/CMakeFiles/aquafrost.dir/main.c.o build-924/aquafrost \
+  | grep -E ' comm_ringbuffer_(size|free_space)$' || echo '没有匹配的符号'
+```
+
+- `flags.make` 可查本次编译配置提供了哪些头文件搜索目录。
+- `link.txt` 记录 CMake 为应用生成的链接命令。本次改为 `PRIVATE` 后，应用编译失败，`link.txt` 仍然存在，里面也写着 `liblak_comm.a`。要核实命令有没有执行，查看本次 `cmake --build build-924 --target aquafrost --verbose` 的输出。
+- `nm -A` 给每条记录加上文件名，便于区分目标文件中的外部引用和可执行文件里的定义。
+
+**再想一步**　保留对 `comm_ringbuffer_size` 的调用时，实际程序里还能看到 `T comm_ringbuffer_free_space`。这两个函数定义在同一个 `comm_ringbuffer.c` 中。本次普通静态链接把对应的目标文件取了出来。看到一个函数的定义，能证明运行时调用过它吗？
+
 **验证边界**　使用产品练习文件的临时副本、LAK `b060e21` 与 LVGL 9.6.0。已在 Linux 主机上验证依赖构建、应用链接、符号表和函数返回值。未测试实际收发、显示、串口或 SAT62455 硬件。
