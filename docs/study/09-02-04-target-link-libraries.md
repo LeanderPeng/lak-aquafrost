@@ -180,4 +180,144 @@ nm -A build-924/CMakeFiles/aquafrost.dir/main.c.o build-924/aquafrost \
 
 **再想一步**　保留对 `comm_ringbuffer_size` 的调用时，实际程序里还能看到 `T comm_ringbuffer_free_space`。这两个函数定义在同一个 `comm_ringbuffer.c` 中。本次普通静态链接把对应的目标文件取了出来。看到一个函数的定义，能证明运行时调用过它吗？
 
+## 7. 静态库叫 libmachine.a，里面就有 machine.o 吗？
+
+用 `ar t` 看静态库里有哪些成员，用链接器生成的 `.map` 文件看这次取出了哪些成员，再用 `nm` 看程序里保留了哪些函数定义。
+
+对照本节的 AquaFrost 工程，在产品根目录执行这条只读命令。
+
+```bash
+ar t build-924/third_party/lvgl_app_kit/communication/liblak_comm.a
+```
+
+实际列出 `comm_ringbuffer.c.o`、`comm_frame_queue.c.o`、`comm_frame_channel.c.o` 和 `comm_link.c.o`。库名是 `liblak_comm.a`，里面没有名为 `lak_comm.o` 的成员。可以回看 [通信库的四份源文件](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/CMakeLists.txt#L1-L5)。
+
+### 先看三次链接的区别
+
+假设五个函数之间没有相互调用，程序的其他地方也没有引用它们。下面每行都以同样的普通静态链接方式测试。
+
+| 库内成员 | main 调用了什么 | 链接器从这个库取出什么 | 五个函数中哪些进入程序 |
+|---|---|---|---|
+| `water.o`、`ice.o`、`filter.o` | `start_water()` | `water.o` | `start_water` 和 `stop_water` |
+| 同上 | 无 | 无 | 无 |
+| 只有 `machine.o`，内含全部五个函数 | `start_water()` | `machine.o` | 五个都在 |
+
+**先找哪个目标文件定义了需要的函数，再看这个目标文件还包含哪些定义。** 库名本身不能告诉我们函数是怎样分组的。
+
+### 实验 A　按源文件分别打包
+
+以下命令在同一终端、一个新建的空临时目录中依次执行。确认下面输出的是新临时目录，再创建实验用的 `main.c`，避免覆盖产品入口文件。函数体留空，这样不会引入其他调用。
+
+```bash
+work=$(mktemp -d) && cd "$work" && pwd
+```
+
+```bash
+cat > water.c <<'EOF'
+void start_water(void) {}
+void stop_water(void) {}
+EOF
+
+cat > ice.c <<'EOF'
+void start_ice(void) {}
+void stop_ice(void) {}
+EOF
+
+cat > filter.c <<'EOF'
+void clean_filter(void) {}
+EOF
+
+cat > main.c <<'EOF'
+void start_water(void);
+
+int main(void)
+{
+    start_water();
+    return 0;
+}
+EOF
+
+cc -std=c99 -c water.c ice.c filter.c main.c
+ar rcs libmachine.a water.o ice.o filter.o
+ar t libmachine.a
+nm -A libmachine.a | grep ' T '
+nm main.o | grep ' U start_water$'
+```
+
+`ar rcs` 将列出的三个目标文件装入静态库并建立索引。可以直接核对库成员和每个函数的定义位置。
+
+```text
+libmachine.a
+├── water.o     T start_water     T stop_water
+├── ice.o       T start_ice       T stop_ice
+└── filter.o    T clean_filter
+
+main.o          U start_water
+```
+
+`main.o` 需要 `start_water`。用 `-Wl,-Map=water.map` 让编译器驱动把生成链接映射文件的选项交给链接器。
+
+```bash
+cc main.o libmachine.a -Wl,-Map=water.map -o aquafrost
+./aquafrost
+head -n 5 water.map
+nm aquafrost | grep -E ' T (start_water|stop_water|start_ice|stop_ice|clean_filter)$'
+```
+
+本机 GNU ld 生成的 `water.map` 开头有一行非常有用。
+
+```text
+libmachine.a(water.o)         main.o (start_water)
+```
+
+从右向左读。为了解决 `main.o` 对 `start_water` 的引用，链接器从 `libmachine.a` 取出了 `water.o`。同一个成员里还有 `stop_water`，所以在程序中也能找到它。程序运行时只调用了 `start_water`。符号表中的 `T` 记录的是定义，无法据此判断函数被调用过几次。
+
+### 实验 B　删除唯一一次调用，仍在链接命令中写上库名
+
+下面从原来的 `main.c` 生成一个删除调用的副本，保留函数声明。
+
+```bash
+sed '/^    start_water();$/d' main.c > no_call.c
+cc -std=c99 -c no_call.c -o no_call.o
+cc no_call.o libmachine.a -Wl,-Map=none.map -o idle
+./idle
+nm idle | grep -E ' T (start_water|stop_water|start_ice|stop_ice|clean_filter)$' || echo '五个函数均未进入程序'
+```
+
+函数声明本身没有让 `no_call.o` 产生对 `start_water` 的外部引用。这次链接命令仍列出了 `libmachine.a`，但无需从中取出任何成员。CMake 对照实验也验证了这一点，保留 `target_link_libraries(aquafrost PRIVATE machine)`，删除唯一调用后，构建依赖和 `link.txt` 都保持不变。
+
+### 实验 C　把五个函数放进同一个 machine.o
+
+复用实验 A 的 `main.o`，只换成一个包含单个成员的新库。另取库名 `libsingle.a` 是为了保留原库，便于比较。
+
+```bash
+cat water.c ice.c filter.c > machine.c
+cc -std=c99 -c machine.c
+ar rcs libsingle.a machine.o
+ar t libsingle.a
+cc main.o libsingle.a -Wl,-Map=single.map -o single
+./single
+head -n 5 single.map
+nm single | grep -E ' T (start_water|stop_water|start_ice|stop_ice|clean_filter)$'
+```
+
+这次链接映射显示 `libsingle.a(machine.o)`。同样只调用 `start_water`，五个函数的定义全部进入程序。两次结果的差别来自函数在目标文件中的分组。本实验使用 GCC 7.5.0 与 GNU ld 2.34，未启用链接时优化或未使用节回收。
+
+完成后，在同一终端的实验目录内清理本次产生的文件。
+
+```bash
+if [ -n "$work" ] && [ "$PWD" = "$work" ]; then
+    rm -- water.c ice.c filter.c main.c no_call.c machine.c \
+       water.o ice.o filter.o main.o no_call.o machine.o \
+       libmachine.a libsingle.a water.map none.map single.map \
+       aquafrost idle single
+    cd .. && rmdir -- "$work"
+fi
+```
+
+### 自测
+
+1. 回到实验 A 的三个库成员。如果主程序只调用 `stop_ice()`，会取出哪个成员？程序中会有哪几个制冰相关的函数定义？
+2. 如果把 `start_water` 和 `stop_water` 再拆成两个独立的目标文件，仍只调用 `start_water()`，会取出哪一个？如果连这次调用也删除，链接命令仍保留库名，还会取出几个成员？
+
 **验证边界**　使用产品练习文件的临时副本、LAK `b060e21` 与 LVGL 9.6.0。已在 Linux 主机上验证依赖构建、应用链接、符号表和函数返回值。未测试实际收发、显示、串口或 SAT62455 硬件。
