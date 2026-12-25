@@ -320,4 +320,46 @@ fi
 1. 回到实验 A 的三个库成员。如果主程序只调用 `stop_ice()`，会取出哪个成员？程序中会有哪几个制冰相关的函数定义？
 2. 如果把 `start_water` 和 `stop_water` 再拆成两个独立的目标文件，仍只调用 `start_water()`，会取出哪一个？如果连这次调用也删除，链接命令仍保留库名，还会取出几个成员？
 
+## 8. 拆分 RingBuffer 后，为什么取出的成员数还是 1？
+
+先把“库里装了几个文件”和“这次链接取出了几个文件”分开数。第一项看 `ar t`，第二项看链接映射文件。下面只数通信库的成员，省略函数名开头的 `comm_ringbuffer_`。
+
+```text
+同一个 main.c.o 只需要 size
+
+原库                                     拆分实验库
+✓ comm_ringbuffer.c.o                    · ringbuffer_init.o        → init
+  ├─ init                                ✓ ringbuffer_size.o        → size
+  ├─ size                                · ringbuffer_free_space.o  → free_space
+  └─ free_space                          · frame_queue.o
+  其他三个成员未取出                       · comm_link.o
+```
+
+左边三个接口在同一个成员里，右边各占一个成员。两边都只要找到定义 `size` 的那一个成员，就能满足调用者的需要。拆分改变了同一成员里包含哪些接口。
+
+### 在当前工程中先检查调用者
+
+```bash
+nm build-924/CMakeFiles/aquafrost.dir/main.c.o | grep ' U comm_'
+nm build-924/aquafrost | grep -E ' T comm_ringbuffer_(init|size|free_space)$'
+```
+
+本机第一条命令只列出 `U comm_ringbuffer_size`，第二条列出三个 `T`。可以直接对照原文件里的 [init](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/src/comm_ringbuffer.c#L51)、[size](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/src/comm_ringbuffer.c#L91) 和 [free_space](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/src/comm_ringbuffer.c#L100)。
+
+### 同一个调用者换两种库
+
+在临时目录中，将 LAK 的三个真实函数分别编译，所需的内部辅助函数留在对应文件内。题目中另外两个不参与调用的成员使用独立空函数模拟，组成五个成员的教学用库 `libsplit.a`。前两次链接复用同一份产品 `main.c.o`。第三次只在入口副本中删除唯一的通信函数调用，仍将同一个实验库传给链接器。
+
+| 场景 | 库内成员总数 | 从库中取出的成员 | 三个接口中保留了哪些 |
+|---|---:|---|---|
+| 原库，调用 size | 4 | 1 个，`comm_ringbuffer.c.o` | init、size、free_space |
+| 拆分后，调用 size | 5 | 1 个，`ringbuffer_size.o` | 只有 size |
+| 拆分后，删除调用 | 5 | 0 个 | 都没有 |
+
+第二次的映射文件中，`libsplit.a(ringbuffer_size.o)` 对应 `main.c.o (comm_ringbuffer_size)`。第三次链接不需要从这个库解决任何外部引用，因此没有取出成员。三次都已经在 Linux 主机链接运行，原框架文件保持不变。
+
+### 迁移练习
+
+仍假设成员之间没有额外引用。若同时调用 `size` 和 `free_space`，每种布局各需要取出几个成员？分别写出成员名，并判断 `init` 会不会一起进入程序。
+
 **验证边界**　使用产品练习文件的临时副本、LAK `b060e21` 与 LVGL 9.6.0。已在 Linux 主机上验证依赖构建、应用链接、符号表和函数返回值。未测试实际收发、显示、串口或 SAT62455 硬件。
