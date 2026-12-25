@@ -1,0 +1,133 @@
+# 9.2.4　用 target_link_libraries 让 AquaFrost 使用通信库
+
+**2026-12-25　｜　Linux 主机　｜　CMake 3.26.5　｜　Unix Makefiles　｜　GCC 7.5.0**
+
+[上一节　用 add_subdirectory 引入 LAK](09-02-03-add-subdirectory.md)　·　[学习目录](README.md)
+
+## 1. 从上一节的两道题出发
+
+指定 `--target lak_navigation`，为什么会生成 LVGL，却没生成 `aquafrost`？答案在 [LAK 的 src/CMakeLists.txt 第 4 行](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/src/CMakeLists.txt#L4)。
+
+```cmake
+target_link_libraries(lak_navigation PUBLIC lvgl::lvgl m)
+```
+
+CMake 根据这里声明的目标依赖安排构建。假设有人在 C 源码中增加了对另一个库的调用，CMake 不会仅凭这个调用自动找到并链接对应的库。
+
+在全新构建目录中单独构建导航库，实测先生成 `liblvgl.a`，再生成 `liblak_navigation.a`。没有生成通信库和产品程序。
+
+再看温度函数练习。两个源文件各自编译成功，`main.o` 需要 `get_water_temperature`，`water.o` 提供它。
+
+```text
+main.o     U get_water_temperature
+water.o    T get_water_temperature
+```
+
+只链接 `main.o` 会缺少实现。直接执行 `cc main.o water.o -o aquafrost`，原有的两个目标文件就能生成可执行程序，运行输出 `45`。
+
+本节把同一个问题放回 AquaFrost。通信模块会把四个目标文件打包成 `liblak_comm.a`，怎样让 CMake 在构建应用时自动准备并使用这个库？
+
+## 2. 先加一行，暂时保留原来的 main.c
+
+从上一节的产品根目录出发，保留现有 C99 配置、可执行目标和 LAK 子目录。在两个目标都已经定义后，给根目录 `CMakeLists.txt` 末尾追加这一行。
+
+```cmake
+target_link_libraries(aquafrost PRIVATE lak_comm)
+```
+
+| 写法 | 在本工程的含义 |
+|---|---|
+| `aquafrost` | 使用通信库的目标，来自 `add_executable(aquafrost main.c)` |
+| `PRIVATE` | 该依赖供应用自身使用，应用无须将它公开给其他目标 |
+| `lak_comm` | LAK 在 [communication/CMakeLists.txt 第 1–5 行](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/CMakeLists.txt#L1-L5) 定义的静态库目标 |
+
+这里填写 CMake 目标名。CMake 知道怎样生成这个库，也知道它在当前构建目录中的实际位置。产品层无须维护四个通信源文件的清单或手写 `.a` 的路径。
+
+先预测，指定构建 `aquafrost` 后还会生成哪些库？再从产品根目录执行下面的命令。选用新的 `build-924`，便于和 `build-923` 对照。
+
+```bash
+cmake -S . -B build-924 -G "Unix Makefiles" \
+  -DLAK_BACKEND=HEADLESS \
+  -DLAK_BUILD_DEMO=OFF \
+  -DLAK_BUILD_COMM_EXAMPLE=OFF
+cmake --build build-924 --target aquafrost
+find build-924 -name '*.a' -print
+./build-924/aquafrost
+```
+
+实测构建目录中只有一份静态库 `third_party/lvgl_app_kit/communication/liblak_comm.a`。此时 `aquafrost` 依赖 `lak_comm`，后者没有要求构建 LVGL。程序仍打印原来的启动信息。
+
+## 3. 为什么编译和链接命令都变了？
+
+先看生成文件。这里用的是 Unix Makefiles，其他生成器的文件布局可能不同。
+
+```bash
+grep -E '^(C_INCLUDES|C_FLAGS) =' build-924/CMakeFiles/aquafrost.dir/flags.make
+cat build-924/CMakeFiles/aquafrost.dir/link.txt
+```
+
+把本机路径前缀简写成 `...`，与上一节相比可以看到两处变化。
+
+| 检查位置 | 加入依赖前 | 加入依赖后 |
+|---|---|---|
+| `C_INCLUDES` | 空 | `-I.../third_party/lvgl_app_kit/communication/include` |
+| `link.txt` 的显式输入 | `main.c.o` | `main.c.o` 和 `third_party/lvgl_app_kit/communication/liblak_comm.a` |
+
+链接命令多了库很容易理解。头文件搜索目录来自哪里？回看 [通信库第 6–7 行](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/CMakeLists.txt#L6-L7)。
+
+```cmake
+target_include_directories(lak_comm PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_options(lak_comm PRIVATE -Wall -Wextra -Werror -Wpedantic)
+```
+
+- 通信库用 `PUBLIC` 公开头文件目录。应用使用这个库时，编译 `main.c` 也会得到对应的 `-I`。头文件仍需在源码中用 `#include` 引入。
+- 通信库把四个编译选项设为 `PRIVATE`，这些选项只用于它自己的源文件。本次应用的 `C_FLAGS` 仍为 `-std=c99`。
+
+这两处可见性分别从各自目标出发。通信库决定向使用者公开哪些配置，应用决定是否继续向外传递这份依赖。应用这边的 `PRIVATE` 不会阻止它使用库已经公开的头文件目录。
+
+## 4. 用一次真实调用验证
+
+先保留未调用通信函数的版本，执行下列命令。想一想，链接命令里已有库名，现在的程序里能找到这个函数吗？
+
+```bash
+nm build-924/aquafrost | grep ' comm_ringbuffer_size$' || echo '未找到该符号'
+```
+
+本机输出“未找到该符号”。接下来只改 `main.c`，保留原来的启动信息和 `return 0;`。在已有头文件旁加上这一行。
+
+```c
+#include "comm_ringbuffer.h"
+```
+
+在 `main()` 返回前加上一次调用。
+
+```c
+printf("used = %zu\n", comm_ringbuffer_size(NULL));
+```
+
+[头文件第 53–54 行](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/include/comm_ringbuffer.h#L53-L54) 规定参数为空时返回 0。[实现第 91–98 行](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/src/comm_ringbuffer.c#L91-L98) 会先检查状态，检查失败就直接返回。这里选用 `NULL` 仅为了隔离验证函数调用，不需要分配缓冲区。`%zu` 用于输出返回值类型 `size_t`。其他指针参数是否允许为空，要看各自的接口约定。
+
+```bash
+cmake --build build-924 --target aquafrost
+nm build-924/CMakeFiles/aquafrost.dir/main.c.o | grep ' comm_ringbuffer_size$'
+nm build-924/aquafrost | grep ' comm_ringbuffer_size$'
+./build-924/aquafrost
+```
+
+| 实验步骤 | `main.c.o` 中的符号 | `aquafrost` 中的符号 |
+|---|---|---|
+| 只增加链接依赖 | 无 | 无 |
+| 再包含头文件，仍未调用 | 无 | 无 |
+| 调用 `comm_ringbuffer_size(NULL)` | `U comm_ringbuffer_size` | `T comm_ringbuffer_size` |
+
+最后一次运行多输出一行 `used = 0`。调用方的目标文件留下了外部引用。链接器从静态库中取出能满足引用的目标文件，生成了包含函数定义的程序。对这里的普通静态链接，提取单位是库中的目标文件，同一个目标文件里的其他函数也可能一起进入程序。
+
+因此可以分两步查证。用 `link.txt` 检查本次命令是否带上了库，用 `nm` 检查本次未剥离符号的可执行文件中是否出现了目标函数。两个检查回答的问题不同。
+
+## 5. 本节练习
+
+1. 只构建 `aquafrost`，为什么会生成 `liblak_comm.a`，却没有生成 `liblvgl.a`？请写出这条依赖关系。
+2. 产品写了 `PRIVATE`，为什么 `main.c` 仍能用 `#include "comm_ringbuffer.h"`？具体是哪一行配置提供了搜索目录？
+3. 保留链接配置和头文件，仅删除刚加的函数调用。假设没有其他引用，重新构建后，`link.txt` 中的库名和程序中的函数符号分别会怎样？
+
+**验证边界**　使用产品练习文件的临时副本、LAK `b060e21` 与 LVGL 9.6.0。已在 Linux 主机上验证依赖构建、应用链接、符号表和函数返回值。未测试实际收发、显示、串口或 SAT62455 硬件。
