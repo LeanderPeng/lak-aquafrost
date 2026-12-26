@@ -142,4 +142,88 @@ cmake --build build-926 --target aquafrost --verbose
 2. 如果把 CMake 里定义的宏值从 `"${PROJECT_VERSION}"` 改成 `${PROJECT_VERSION}`，为什么 `0.1.0` 会报错？同样的写法用于数字开关 `0` 或 `1` 又会怎样？
 3. 临时把产品版本改为 `0.1.1` 后，为什么没有改动 `main.c` 也要重新编译它？请根据自己的构建日志说明通信库是否重新编译。
 
+## 7. 练习复盘　把 -D 交给谁，把新版本写进哪个文件？
+
+### 先核对宏名
+
+```c
+#define AF_DEBUG 1
+#define AF_VERSION "0.1.0"
+#define AF_SCREEN_WIDTH 480
+```
+
+`WIDTH` 和 `WINDTH` 是两个不同的标识符。即使值都写成 480，定义其中一个也不能让 C 代码使用另一个。
+
+### 同样是 -D，命令开头决定了谁先读它
+
+| 命令 | 谁处理 `-D` | 去哪里确认 |
+|---|---|---|
+| `cmake -S . -B build-926 -DAF_DEBUG=1` | CMake 设置构建目录中的缓存变量 | `build-926/CMakeCache.txt` |
+| `cc -DAF_DEBUG=1 -c main.c` | C 编译器给预处理器定义宏 | 实际编译命令，或让预处理器列出宏 |
+
+先做一个不需要改工程的实验。下面让编译器把空输入当成 C 源码，只运行预处理器，列出宏并过滤结果。
+
+```bash
+cc -DAF_DEBUG=1 -dM -E -x c /dev/null | grep AF_DEBUG
+```
+
+本机输出 `#define AF_DEBUG 1`。这解释了为什么看到 `-D` 很容易联想到预处理。再把同一个参数传给 CMake，观察它有没有出现在编译器收到的命令里。
+
+在临时副本中给 `main.c` 增加 `printf("AF_DEBUG = %d\n", AF_DEBUG);`。只传 `cmake ... -DAF_DEBUG=1`，保留原来只设置 `AF_VERSION` 的构建规则。首次配置成功，CMake 提示项目没有用到 `AF_DEBUG`。随后编译失败。
+
+| 检查位置 | 实测内容 |
+|---|---|
+| CMake 缓存 | `AF_DEBUG:UNINITIALIZED=1`，值已经保存，尚未指定缓存类型 |
+| 应用 `flags.make` 的 `C_DEFINES` | 有 `AF_VERSION`，没有 `AF_DEBUG` |
+| 编译 `main.c` | `error: ‘AF_DEBUG’ undeclared` |
+
+若要让 CMake 的选项控制应用的数值宏，可以在创建 `aquafrost` 目标后加入下面两行。这个实验约定输入只用数字 0 或 1。
+
+```cmake
+set(AF_DEBUG 0 CACHE STRING "调试开关，取值为 0 或 1")
+target_compile_definitions(aquafrost PRIVATE AF_DEBUG=${AF_DEBUG})
+```
+
+第一行给没有传参数的情况提供默认值 0。第二行等号左边是 C 宏名，右边是 CMake 读取的变量值。两边可以用不同的名字。传入 `-DAF_DEBUG=1` 后，应用编译命令出现 `-DAF_DEBUG=1`，程序输出 `AF_DEBUG = 1`。再改成 0，输出也变为 0。通信库没有得到这个宏。
+
+在真实产品上也能找到同样的过程。根目录中的 `AF_VERSION="${PROJECT_VERSION}"` 把 CMake 工程版本提供给 C 源文件。
+
+### 单独编译 main.c.o，旧程序会跟着改变吗？
+
+前提是使用本节的 Unix Makefiles，已经在 `build-926` 中构建过一个版本，然后只改根目录 `project()` 的版本号。可以从 0.1.0 改到 0.1.1，也可以反过来。先记录旧程序的输出。
+
+```bash
+./build-926/aquafrost | grep Version
+cmake -S . -B build-926
+cmake --build build-926 --target main.o --verbose
+strings build-926/CMakeFiles/aquafrost.dir/main.c.o | grep -E '^0[.]1[.][01]$'
+./build-926/aquafrost | grep Version
+```
+
+这里的 `main.o` 是本机 CMake 为 Makefiles 生成的单文件构建目标。它更新应用的目标文件，停在链接之前。现在要求生成完整的程序。
+
+```bash
+cmake --build build-926 --target aquafrost --verbose
+./build-926/aquafrost | grep Version
+```
+
+下面是从 0.1.0 改到 0.1.1 的实测记录。
+
+| 到哪一步 | main.c.o 中的字符串 | 运行 aquafrost 的结果 |
+|---|---|---|
+| 修改版本号前 | 0.1.0 | 0.1.0 |
+| 重新配置并只构建 main.o | 0.1.1 | 0.1.0 |
+| 继续构建 aquafrost | 0.1.1 | 0.1.1 |
+
+最后一步只执行了应用链接，日志出现 `Linking C executable aquafrost`。通信库始终未改动。已经生成的程序不会在启动时去读取旁边的 `main.c.o`。
+
+可以打开 `build-926/CMakeFiles/aquafrost.dir/build.make`，找到两条关键依赖。左侧目标依赖右侧文件。
+
+```makefile
+CMakeFiles/aquafrost.dir/main.c.o: CMakeFiles/aquafrost.dir/flags.make
+aquafrost: CMakeFiles/aquafrost.dir/main.c.o
+```
+
+**再练一次**　假设 CMake 缓存变量叫 `SHOW_LOG`，希望 C 代码中使用 `AF_DEBUG`。如何用一行 `target_compile_definitions` 将前者的数值传给后者？如果先只构建 `main.o`，运行旧程序会读到新值吗？
+
 **验证边界**　临时副本使用产品练习入口、固定版本 LAK `b060e21` 和 LVGL 9.6.0。已在 Linux 主机上验证协议头文件依赖的几种写法、版本宏、编译警告、错误用法及增量构建。本节打印的是产品版本，尚未读取 LVGL 版本，也未验证硬件。
