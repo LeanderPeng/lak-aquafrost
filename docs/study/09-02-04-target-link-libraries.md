@@ -362,4 +362,37 @@ nm build-924/aquafrost | grep -E ' T comm_ringbuffer_(init|size|free_space)$'
 
 仍假设成员之间没有额外引用。若同时调用 `size` 和 `free_space`，每种布局各需要取出几个成员？分别写出成员名，并判断 `init` 会不会一起进入程序。
 
+### 对照实验　先制库，再写 main.c
+
+**2026-12-26　｜　Linux 主机　｜　GCC 7.5.0　｜　GNU ld 2.34**
+
+先把两个问题分开。制作一份完整的静态库，需要编译哪些源文件？应用链接时，需要从这份库中取出哪些成员？
+
+沿用上题的三个 RingBuffer 接口。为了只比较文件如何分组，下面两种教学布局都用独立空函数模拟不参与调用的 `frame_queue.o` 和 `comm_link.o`。这里 A 的文件总数和上一张表中的 LAK 原库不同。
+
+```text
+A  liblak_comm.a                     B  liblak_comm.a
+   ├── ringbuffer.o                     ├── ringbuffer_init.o
+   │   包含 init、size、free_space       ├── ringbuffer_size.o
+   ├── frame_queue.o                    ├── ringbuffer_free_space.o
+   └── comm_link.o                      ├── frame_queue.o
+                                        └── comm_link.o
+```
+
+在空目录中先编译库源码并归档，再创建应用入口。**创建 `main.c` 之前，用 `ar t` 就已经能列出 A 的 3 个成员和 B 的 5 个成员。** 应用以后会调用哪些函数，不影响这一轮制库。
+
+随后让同一个 `main.o` 分别链接两份库。主程序只调用 `comm_ringbuffer_size(NULL)` 和 `comm_ringbuffer_free_space(NULL)`。下表只计通信库的目标文件，排除应用自己的 `main.o`。
+
+| 观察时机 | 结构 A | 结构 B |
+|---|---|---|
+| 从零制作整份库，编译几个目标文件 | 3 个 | 5 个 |
+| 应用调用两个函数，链接时从库中取几个成员 | 1 个 | 2 个 |
+| 链接映射中实际取出的成员 | `ringbuffer.o` | `ringbuffer_size.o` 和 `ringbuffer_free_space.o` |
+| 程序是否包含 `init` 的定义 | 有，与另外两个函数同属一个成员 | 没有，单独的成员未被取出 |
+| 删除两个调用，保留链接配置，还会提取几个成员 | 0 个 | 0 个 |
+
+这里第一行限定为全新构建。如果库已经是最新的，第二次构建可能不需要重新编译任何文件。另用真实 LAK 的 [communication/CMakeLists.txt](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/communication/CMakeLists.txt#L1-L5) 做了验证。临时工程没有应用入口，只构建 `lak_comm`，首次编译 4 个文件，原样再构建时编译 0 个文件。库里始终保留 4 个成员。
+
+**自测**　假设结构 B 的库还没有制作，应用只用到 `size`。从空目录开始制作完整的库，要编译几个库目标文件？随后链接应用时，要从库里取出几个成员？
+
 **验证边界**　使用产品练习文件的临时副本、LAK `b060e21` 与 LVGL 9.6.0。已在 Linux 主机上验证依赖构建、应用链接、符号表和函数返回值。未测试实际收发、显示、串口或 SAT62455 硬件。
