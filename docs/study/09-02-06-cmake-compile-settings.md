@@ -349,4 +349,34 @@ cmake --build build-panel --target aquafrost --verbose
 
 **自测**　从第一次构建完成的状态重新做实验。假设第二次只传 `-DPANEL_WIDTH=1024`，没有传 `PANEL_HEIGHT`。同一个构建目录中，省略的缓存项会保留上一次的值。预测只配置后和完整构建后，程序各打印多少？
 
+### 自测复盘　配置更新时，程序文件变了吗？
+
+沿用上面的练习副本，先把尺寸恢复到 480 × 800 并完成构建。下面用 `cp` 留一份旧程序，用 `cmp` 逐字节比较重新配置前后的可执行文件。
+
+```bash
+cmake -S . -B build-panel -DPANEL_WIDTH=480 -DPANEL_HEIGHT=800
+cmake --build build-panel --target aquafrost
+old=$(mktemp)
+cp build-panel/aquafrost "$old"
+
+cmake -S . -B build-panel -DPANEL_WIDTH=1024
+grep -E '^PANEL_(WIDTH|HEIGHT):' build-panel/CMakeCache.txt
+cmp -s "$old" build-panel/aquafrost && echo '程序文件逐字节相同'
+./build-panel/aquafrost
+
+cmake --build build-panel --target aquafrost
+./build-panel/aquafrost
+rm -- "$old"
+```
+
+| 执行到哪一步 | 缓存中的宽 × 高 | 运行程序输出的宽 × 高 |
+|---|---|---|
+| 首次完整构建 | 480 × 800 | 480 × 800 |
+| 在同一目录只重新配置宽度 | 1024 × 800 | **480 × 800** |
+| 继续构建应用 | 1024 × 800 | 1024 × 800 |
+
+第二行最值得停下来检查。高度沿用缓存中的 800，宽度的新值 1024 已经出现在 `flags.make` 中，供下次编译使用。此时 `cmp` 确认两份程序内容完全相同。程序中的 `printf` 使用已编译进去的常量，运行时没有读取 `CMakeCache.txt` 的代码。
+
+最后一步的构建日志出现了 `Building C object` 和 `Linking C executable`。这两步让新宽度先进入 `main.c.o`，再进入 `aquafrost`。若怀疑运行的是旧程序，先确认实际执行的路径，再查该路径下的程序是否已经重新链接。
+
 **验证边界**　临时副本使用产品练习入口、固定版本 LAK `b060e21` 和 LVGL 9.6.0。已在 Linux 主机上验证协议头文件依赖的几种写法、版本宏、编译警告、错误用法及增量构建。本节打印的是产品版本，尚未读取 LVGL 版本，也未验证硬件。
