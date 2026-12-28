@@ -285,4 +285,68 @@ cmake --build build-debug --target aquafrost --verbose
 
 **自测**　假设配置时传入 `-DPANEL_WIDTH=800`，C 源码继续使用 `AF_SCREEN_WIDTH`。请独立写出一行 `target_compile_definitions`。然后把参数改为 480，预测重新配置后 `C_DEFINES` 中宽度宏的值。
 
+## 8. 换一组宽高，旧程序在哪一步更新？
+
+**2026-12-28　｜　AquaFrost 练习工程副本　｜　Unix Makefiles**
+
+下面只验证数字如何进入程序，练习值与实机屏幕配置无关。两次都使用同一个构建目录 `build-panel`，并运行该目录里的可执行文件。
+
+### 配置两个数值宏
+
+在临时工程的 `CMakeLists.txt` 中，保留原来的版本宏，在创建 `aquafrost` 目标后追加以下配置。
+
+```cmake
+target_compile_definitions(aquafrost PRIVATE
+    AF_SCREEN_WIDTH=${PANEL_WIDTH}
+    AF_SCREEN_HEIGHT=${PANEL_HEIGHT}
+)
+```
+
+在 `main()` 返回前加入两行。
+
+```c
+printf("width = %d\n", AF_SCREEN_WIDTH);
+printf("height = %d\n", AF_SCREEN_HEIGHT);
+```
+
+### 第一次，配置并构建 480 × 800
+
+```bash
+cmake -S . -B build-panel -G "Unix Makefiles" \
+  -DLAK_BACKEND=HEADLESS -DLAK_BUILD_DEMO=OFF -DLAK_BUILD_COMM_EXAMPLE=OFF \
+  -DPANEL_WIDTH=480 -DPANEL_HEIGHT=800
+cmake --build build-panel --target aquafrost
+./build-panel/aquafrost
+```
+
+输出宽 480、高 800。下面只改命令行上的两个数，不改这两份源码。
+
+### 第二次，先只配置 1024 × 600
+
+```bash
+cmake -S . -B build-panel -DPANEL_WIDTH=1024 -DPANEL_HEIGHT=600
+grep -E '^PANEL_(WIDTH|HEIGHT):' build-panel/CMakeCache.txt
+grep '^C_DEFINES' build-panel/CMakeFiles/aquafrost.dir/flags.make
+./build-panel/aquafrost
+```
+
+同一个构建目录里，显式传入的新值会更新原有缓存项。实测 `C_DEFINES` 中已经出现 `-DAF_SCREEN_WIDTH=1024` 和 `-DAF_SCREEN_HEIGHT=600`。这说明下一次编译会得到新值。这一步还没有重新生成 `main.c.o` 和 `aquafrost`，所以此时运行仍输出宽 480、高 800。
+
+### 继续构建并运行
+
+```bash
+cmake --build build-panel --target aquafrost --verbose
+./build-panel/aquafrost
+```
+
+即使 `main.c` 内容没变，传给编译器的宏定义也变了。构建日志中先出现 `Building C object CMakeFiles/aquafrost.dir/main.c.o`，随后出现 `Linking C executable aquafrost`。通信库沿用已有文件。
+
+| 检查时点 | 编译规则中的宽 × 高 | 运行同一个路径下的程序 |
+|---|---|---|
+| 第一次完整构建后 | 480 × 800 | 480 × 800 |
+| 第二次配置和生成后 | 1024 × 600 | 480 × 800 |
+| 第二次完整构建后 | 1024 × 600 | 1024 × 600 |
+
+**自测**　从第一次构建完成的状态重新做实验。假设第二次只传 `-DPANEL_WIDTH=1024`，没有传 `PANEL_HEIGHT`。同一个构建目录中，省略的缓存项会保留上一次的值。预测只配置后和完整构建后，程序各打印多少？
+
 **验证边界**　临时副本使用产品练习入口、固定版本 LAK `b060e21` 和 LVGL 9.6.0。已在 Linux 主机上验证协议头文件依赖的几种写法、版本宏、编译警告、错误用法及增量构建。本节打印的是产品版本，尚未读取 LVGL 版本，也未验证硬件。
