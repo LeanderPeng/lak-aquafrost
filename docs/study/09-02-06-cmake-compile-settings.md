@@ -226,4 +226,63 @@ aquafrost: CMakeFiles/aquafrost.dir/main.c.o
 
 **再练一次**　假设 CMake 缓存变量叫 `SHOW_LOG`，希望 C 代码中使用 `AF_DEBUG`。如何用一行 `target_compile_definitions` 将前者的数值传给后者？如果先只构建 `main.o`，运行旧程序会读到新值吗？
 
+### 迁移练习　从 ENABLE_DEBUG 到 AF_DEBUG
+
+**2026-12-28　｜　只用数字 0 和 1 的开关实验**
+
+上一题的关键是等号右边取谁的值。假设用户在配置时传入 `-DENABLE_DEBUG=1`，C 源码使用 `AF_DEBUG`。下面两种写法在第一次构建时都能开启调试，第二次传入 0 才能看出差别。
+
+| 产品的宏定义写法 | 传入 ENABLE_DEBUG=1 | 改为 ENABLE_DEBUG=0 |
+|---|---|---|
+| `AF_DEBUG=1` | 编译器收到 `-DAF_DEBUG=1` | 仍是 `-DAF_DEBUG=1` |
+| `AF_DEBUG=${ENABLE_DEBUG}` | 编译器收到 `-DAF_DEBUG=1` | 变成 `-DAF_DEBUG=0` |
+
+如果要给未指定开关的首次配置提供默认值，可以在创建 `aquafrost` 之后写下这两行。第一行设置缓存变量的默认值，第二行把它传给应用编译器。
+
+```cmake
+set(ENABLE_DEBUG 0 CACHE STRING "调试开关，取值为 0 或 1")
+target_compile_definitions(aquafrost PRIVATE AF_DEBUG=${ENABLE_DEBUG})
+```
+
+从右往左读，先由 CMake 读取 `${ENABLE_DEBUG}`，再以 `AF_DEBUG` 为名字生成 C 宏。可以对照工程里已有的 `AF_VERSION="${PROJECT_VERSION}"`。版本是字符串，开关是整数，传 0 或 1 时不需要字符串引号。
+
+临时副本中在 `main()` 返回前插入以下片段。第一行用来观察宏值，后面的条件编译用来观察功能是否启用。
+
+```c
+printf("AF_DEBUG = %d\n", AF_DEBUG);
+#if AF_DEBUG
+    printf("调试功能开启\n");
+#endif
+```
+
+在已配置的练习副本中，用同一构建目录先传 1，再传 0。假设目录名为 `build-debug`，显示后端与示例开关沿用本节设置。
+
+```bash
+cmake -S . -B build-debug -DENABLE_DEBUG=1
+cmake --build build-debug --target aquafrost
+./build-debug/aquafrost
+
+cmake -S . -B build-debug -DENABLE_DEBUG=0
+grep '^ENABLE_DEBUG:' build-debug/CMakeCache.txt
+grep '^C_DEFINES' build-debug/CMakeFiles/aquafrost.dir/flags.make
+cmake --build build-debug --target aquafrost --verbose
+./build-debug/aquafrost
+```
+
+两组实验分别从干净的构建目录开始。第二次配置时，两组缓存值都变成 0。写死常量的那组未重新编译，仍打印“调试功能开启”。读取缓存变量的那组重新编译了 `main.c` 并重新链接，运行时打印 `AF_DEBUG = 0`，没有调试提示。
+
+### 宽度从 480 改到 800，哪一步能看到新值？
+
+本例只改实验程序的 `AF_SCREEN_WIDTH` 数值宏，不改变产品屏幕配置。表中第三列表示用当时的目标文件单独生成一个临时程序后能读到的值，最后一列是实际执行原来的 `aquafrost` 所看到的值。
+
+| 完成的操作 | 已生成的编译规则中的宽度 | main.c.o 中的宽度 | 运行 aquafrost |
+|---|---:|---:|---:|
+| 首次完整构建 | 480 | 480 | 480 |
+| 只改 CMakeLists.txt | 480 | 480 | 480 |
+| 只执行 CMake 配置和生成 | 800 | 480 | 480 |
+| 只构建 main.o | 800 | 800 | 480 |
+| 重新链接 aquafrost | 800 | 800 | 800 |
+
+**自测**　假设配置时传入 `-DPANEL_WIDTH=800`，C 源码继续使用 `AF_SCREEN_WIDTH`。请独立写出一行 `target_compile_definitions`。然后把参数改为 480，预测重新配置后 `C_DEFINES` 中宽度宏的值。
+
 **验证边界**　临时副本使用产品练习入口、固定版本 LAK `b060e21` 和 LVGL 9.6.0。已在 Linux 主机上验证协议头文件依赖的几种写法、版本宏、编译警告、错误用法及增量构建。本节打印的是产品版本，尚未读取 LVGL 版本，也未验证硬件。
