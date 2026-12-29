@@ -156,5 +156,62 @@ LVGL ready: 0 -> 1 -> 0
 1. 在产品中只写了 `lak_display_linux` 和 `lak_comm`，为什么应用的链接命令还有 `liblvgl.a`？请指出那条依赖声明。
 2. 只执行第一轮，已经能打印 `9.6.0`。为什么仅凭这一行无法断定 `lv_init` 已经链接并执行？
 3. 请贴出第二轮 `nm` 中两条以 `lv_init` 结尾的记录，分别解释它们。再说明运行结果中间的 `1` 代表什么。
+4. 如果在第二轮的 `lv_init()` 后停留 30 毫秒，能看到第一帧画面吗？还需要哪些步骤？
 
-**验证边界**　在 66 的临时工程副本中完成两轮编译、运行和符号检查。使用 HEADLESS，未调用 `lak_linux_display_create()`，没有建立帧缓冲区、显示画面或测试 SAT62455 的显示、触摸和串口。
+## 6. 练习复盘　从初始化到第一帧
+
+### 符号在程序里，函数执行过吗？
+
+`lak_display_linux` 通过 `PUBLIC` 把 LVGL 的头文件目录和链接依赖传给使用者。查看 `link.txt`，可以看到 `liblak_display_linux.a` 和 `liblvgl.a` 仍然是两个独立的静态库。头文件里的 `static inline` 版本函数可以直接返回版本宏。
+
+在第二轮的可执行文件上多查一个函数，回顾 9.2.4 讲过的静态库成员提取。
+
+```bash
+nm -A build-927/CMakeFiles/aquafrost.dir/main.c.o build-927/aquafrost \
+  | grep -E ' (lv_init|lak_linux_tick_ms|lak_linux_display_create)$'
+```
+
+| 函数 | 本次的 `main.c.o` | 本次的 `aquafrost` | 运行时的证据 |
+|---|---|---|---|
+| `lv_init` | U | T | 初始化标志从 0 变为 1 |
+| `lak_linux_tick_ms` | U | T | 打印了函数返回的毫秒数 |
+| `lak_linux_display_create` | 没有该符号 | T | 入口没有调用它，初始化后查询默认显示器得到 `NULL` |
+
+后两个函数都定义在 [linux_display.c](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L42-L62) 中。为了满足对计时函数的引用，链接器取出对应的目标文件。本次构建也保留了同一文件里的显示器创建函数。因此，`T` 能证明该函数的定义在程序里。要判断这次运行走了哪条路径，还需要观察调用、日志或状态变化。
+
+### 时间过去了，谁来执行刷新？
+
+先看 [LAK 注册时钟的那一行](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L62)。以下两行分别说明两种用法，进入 LAK 的显示器创建流程后，应用无需重复注册。
+
+```c
+uint32_t now = lak_linux_tick_ms();  // 立即调用，拿到这一次的毫秒数
+lv_tick_set_cb(lak_linux_tick_ms);   // 传入函数指针，供 LVGL 以后读取时间
+```
+
+[回调类型](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/include/lvgl/tick/lv_tick.h#L30) 是 `typedef uint32_t (*lv_tick_get_cb_t)(void);`。从名字往外读，`*lv_tick_get_cb_t` 表示指针，右侧的 `(void)` 表示指向的函数不接收参数，左侧的 `uint32_t` 表示返回类型。LVGL [保存函数指针](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/tick/lv_tick.c#L95-L98)，以后每当 [lv_tick_get() 需要时间](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/tick/lv_tick.c#L45-L50)，就通过这个指针调用计时函数。
+
+在当前 HEADLESS 配置中，创建显示器时 LAK 还会[分配缓冲区并注册刷新回调](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L92-L112)。LVGL 会[创建刷新定时器](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L125)和[默认活动屏幕](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L156-L159)。接下来由 GUI 主循环反复调用 [lv_timer_handler()](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/misc/lv_timer.c#L58-L102)，检查并执行到期的定时器。即使有了时钟，主线程只睡眠也不会主动执行这些任务。
+
+### 在 66 上观察一次完整刷新
+
+在临时副本中先尝试只调用 `lv_init()` 和一次 `lv_timer_handler()`。接着调用 `lak_linux_display_create(480, 480, NULL, NULL)`，检查创建成功后，把活动屏幕背景设为不透明的 `#2468AC`。通过 `LV_EVENT_FLUSH_START` 记录每次提交的区域，用 `lak_linux_display_snapshot()` 导出前后两张图，逐像素对比。
+
+| 执行到哪一步 | 实测结果 |
+|---|---|
+| `lv_init()` 返回 | `lv_is_initialized()` 为 1，默认显示器仍为 `NULL` |
+| 此时单独调用一次 `lv_timer_handler()` | 默认显示器仍为 `NULL` |
+| LAK 创建显示器成功 | 默认显示器、活动屏幕均已存在，时钟回调指向 `lak_linux_tick_ms` |
+| 设置背景后等待 30 毫秒 | LVGL 测得已过 30 毫秒，刷新 0 次，快照的 230400 个像素全黑 |
+| 再调用一次 `lv_timer_handler()` | 本次整屏共提交 15 块，快照的 230400 个像素全部变为 `#2468AC` |
+| 先销毁显示器，再调用 `lv_deinit()` | 默认显示器恢复为 `NULL`，初始化标志回到 0 |
+
+为什么一帧有 15 次回调？本次使用 XRGB8888，每像素 4 字节。完整画面占 `480 × 480 × 4 = 921600` 字节，单个绘图缓冲区只容纳 `480 × 32 × 4 = 61440` 字节。按整屏宽度绘制时，第一块覆盖第 0–31 行，最后一块覆盖第 448–479 行，一共 `480 ÷ 32 = 15` 块。[headless_flush()](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L30-L39) 逐行复制像素，再用 `lv_display_flush_ready()` 告知 LVGL 这一块已经处理完，可以复用缓冲区。
+
+这个次数只对应本次整屏刷新。局部更新时区域可能更小，没有到期的刷新任务或没有需要重绘的内容时，调用处理函数也可能一次都不提交。[LAK 示例主循环](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L174-L186) 会参考处理函数返回的等待时间，将每次休眠限制在 1–10 毫秒。实验中的 30 毫秒只用来观察等待期间发生的事。
+
+### 自查两处容易写错的地方
+
+- `_POSIX_C_SOURCE=200809L` 中的数字对应 2008 年 09 月。误写成 `20089L` 时，66 上严格 C99 编译会再次出现 `strnlen` 隐式声明警告。
+- `lak_linux_tick_ms()` 返回 `uint32_t`，应配 `PRIu32`。`PRId32` 用于有符号整数。本机 GCC 的 `-Wall -Wextra` 没有提示这一处，额外开启 `-Wformat-signedness` 后可以检查出不匹配。
+
+**验证边界**　前两轮实验只验证编译、链接、初始化和清理。复盘实验在 66 的临时副本中创建了 HEADLESS 显示器并核对内存画面。没有在 SAT62455 上验证物理屏幕、触摸或串口。临时工程和快照均已清理。
