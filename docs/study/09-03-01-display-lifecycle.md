@@ -1,0 +1,100 @@
+# 9.3.1　应用入口怎样管理第一块显示器？
+
+**2026-12-29　｜　Linux 主机　｜　HEADLESS　｜　480 × 480　｜　LVGL 9.6.0**
+
+[上一节　链接 LVGL 并运行验证](09-02-07-lvgl-link-and-run.md)　·　[学习目录](README.md)
+
+## 1. 先看一个容易误判的结果
+
+上一节在 `lv_init()` 后读到了 `lv_is_initialized() == 1`。在同一位置再查 `lv_display_get_default()`，会得到 `NULL`。前一个值说明 LVGL 已初始化，后一个值说明当前还没有默认显示器。
+
+这节课只给 AquaFrost 增加一项职责。让 `main()` 创建一个 480 × 480 的无屏显示器，观察它存在的时间范围，然后安全退出。主机不会弹出窗口。本节不要求绘制界面或写常驻循环。
+
+## 2. 先读应用入口，再读函数声明
+
+对照 LAK 示例的 [创建与判空](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L148-L152) 和 [退出清理](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L199-L206)。示例有通信、导航和其他模块。先只追踪 `app.display` 这一项。示例宽度为 800，AquaFrost 的[定版屏幕](../ui/README.md)宽度为 480。
+
+从 [linux_display.h](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/include/lak/linux_display.h#L10-L19) 中摘出本节要用的两个声明。
+
+```c
+lv_display_t *lak_linux_display_create(int32_t width, int32_t height,
+    const char *framebuffer, const char *input);
+
+void lak_linux_display_destroy(lv_display_t *display);
+```
+
+- `width` 和 `height` 的单位是像素。宽高必须大于 0。
+- `framebuffer` 和 `input` 是设备路径指针。HEADLESS 在内存中工作，两处均传 `NULL`。后端由 CMake 选择。改用 FBDEV 时要根据设备提供路径。
+- `lv_display_t *` 是返回类型。成功时获得指向显示器对象的指针，失败时返回 `NULL`。先判断能否使用这个对象，再去查询它的属性。
+
+[LAK 实现](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L55-L62) 先检查参数与运行状态，随后把毫秒时钟交给 LVGL。HEADLESS 分支[分配内存、创建显示器、设置缓冲区和刷新回调](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L89-L115)。应用不用再配置一次。
+
+## 3. 指针变量和它指向的对象
+
+假设在 `main()` 中写了 `lv_display_t *display`，创建成功后再执行 `lv_display_t *other = display;`。两个变量位于不同位置，保存的却是同一个对象的地址。下面的地址仅用于讲解。
+
+```text
+main() 的局部变量                 LVGL 管理的对象
+
+display  保存 0x5000 ─────┐
+                          ├──→ 0x5000  显示器对象
+other    保存 0x5000 ─────┘            ├── 活动屏幕
+                                       └── 刷新定时器
+```
+
+复制指针只复制地址。默认活动屏幕由 [LVGL 创建](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L156-L159)，可以通过 `lv_display_get_screen_active(display)` 得到。调用者在显示器有效期间使用它。
+
+调用 `lak_linux_display_destroy(display)` 时，函数参数接收一份地址副本。[LAK 的销毁函数](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L123-L141) 会调用 [lv_display_delete()](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L197-L259) 删除显示器及相关对象，随后释放 HEADLESS 的绘图缓冲区和整屏像素内存。
+
+销毁后不要再读取旧指针、用它查询分辨率或再次销毁。可以直接给局部变量赋值 `display = NULL;`，防止后面误用这个变量。其他保存过旧地址的变量也要停止使用。不要直接 `free(display)`，那样会绕开对象和端口的清理过程。
+
+## 4. 小练习
+
+1. 第一次创建时把宽度传为 0，观察 [参数检查](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L59)。此时 `display == lv_display_get_default()` 是否可能成立？只检查这个表达式够吗？
+2. 如果上图中的两个指针指向同一个对象，使用 `display` 销毁后，能否再通过 `other` 销毁一次？为什么？
+3. 在显示器销毁和 `lv_deinit()` 之间，预测默认显示器和 LVGL 初始化标志分别是什么状态。
+
+## 5. 自己在 main.c 完成
+
+以 9.2.7 的练习入口为起点，保留一对 `lv_init()` 和 `lv_deinit()`。在它们之间安排显示器的创建、判空、使用和销毁。先在纸上写成功和失败两条执行路径。
+
+| 观察目标 | 可用接口或表达式 |
+|---|---|
+| LVGL 是否初始化 | `lv_is_initialized()` |
+| 是否有默认显示器 | [lv_display_get_default()](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L266-L269) `!= NULL` |
+| LAK 端口是否处于运行状态 | [lak_linux_display_running()](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L118-L121) |
+| 创建成功后是否为默认显示器 | `display == lv_display_get_default()` |
+| 是否已有活动屏幕 | [lv_display_get_screen_active(display)](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L784-L793) `!= NULL` |
+| 从显示器读回真实宽高 | [lv_display_get_horizontal_resolution(display) 和 lv_display_get_vertical_resolution(display)](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L344-L377) |
+
+宽高返回 `int32_t`，可配合 `<inttypes.h>` 中的 `PRId32` 打印。显示器创建失败时给出错误信息、清理已经初始化的 LVGL，返回非零退出码。成功时用 LAK 的接口销毁显示器，再清理 LVGL，返回 0。把启动成功的日志放在创建成功之后，避免失败时也打印成功。
+
+在工程根目录执行。沿用当前 `CMakeLists.txt`，新建构建目录以保留上一节的实验结果。
+
+```bash
+cmake -S . -B build-931 -G "Unix Makefiles" \
+  -DLAK_BACKEND=HEADLESS \
+  -DLAK_BUILD_DEMO=OFF \
+  -DLAK_BUILD_COMM_EXAMPLE=OFF
+cmake --build build-931 --target aquafrost --parallel 4
+./build-931/aquafrost
+echo "$?"
+```
+
+第一次宽高均为 480。第二次只把宽度改成 0，重新构建并运行，随后恢复为 480 并重新构建。两次运行各自启动一个进程。当前 LAK Linux 端口是单显示器示例，练习中不要在同一进程重复初始化。
+
+## 6. 运行后复盘
+
+以下为 66 上独立临时副本的实测结果。先完成自己的预测和运行，再对照。
+
+| 观察位置 | LVGL 已初始化 | 存在默认显示器 | LAK 端口运行中 |
+|---|---|---|---|
+| 仅完成 `lv_init()` | 1 | 0 | 0 |
+| 创建成功 | 1 | 1 | 1 |
+| 销毁显示器，尚未执行 `lv_deinit()` | 1 | 0 | 0 |
+
+正常路径读回 480 × 480，返回的显示器与默认显示器相同，活动屏幕已经存在。执行 `lv_deinit()` 后初始化标志变为 0，进程退出码为 0。
+
+宽度为 0 的独立运行中，创建返回 `NULL`，默认显示器也为 `NULL`，端口没有进入运行状态。失败分支仍然执行了 `lv_deinit()`，初始化标志变为 0，测试程序返回 1。
+
+**验证边界**　两次运行检查了应用入口的资源管理和参数失败分支。未模拟内存分配失败，未进行实板显示、触摸或串口测试。HEADLESS 的默认活动屏幕已经存在，是否有像素提交需要另行观测刷新回调。

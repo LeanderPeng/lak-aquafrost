@@ -215,3 +215,30 @@ lv_tick_set_cb(lak_linux_tick_ms);   // 传入函数指针，供 LVGL 以后读�
 - `lak_linux_tick_ms()` 返回 `uint32_t`，应配 `PRIu32`。`PRId32` 用于有符号整数。本机 GCC 的 `-Wall -Wextra` 没有提示这一处，额外开启 `-Wformat-signedness` 后可以检查出不匹配。
 
 **验证边界**　前两轮实验只验证编译、链接、初始化和清理。复盘实验在 66 的临时副本中创建了 HEADLESS 显示器并核对内存画面。没有在 SAT62455 上验证物理屏幕、触摸或串口。临时工程和快照均已清理。
+
+## 7. 收尾练习　同一个循环，换一种创建方式
+
+假设已经设置好背景色，主循环里只执行 `lak_linux_sleep_ms(10)`。还要补什么？先确认创建显示器时调用了哪个函数。
+
+| 调用位置 | 创建成功时已经具备 | 接下来要做的事 |
+|---|---|---|
+| 直接使用 LVGL 的 [lv_display_create()](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L156-L184) | 显示器对象、默认活动屏幕和刷新定时器 | 端口要提供时钟、绘图缓冲区、刷新回调，应用还要驱动定时器 |
+| 使用 LAK 的 [lak_linux_display_create()](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L55-L115)，后端为 HEADLESS | 上述 LVGL 对象，加上时钟回调、一块绘图缓冲区、整屏像素存储区和刷新回调 | 在本题已有背景色的前提下，循环只缺 `lv_timer_handler()` |
+
+`lv_tick_set_cb(lak_linux_tick_ms)` 传递函数指针。加上调用括号的 `lv_tick_set_cb(lak_linux_tick_ms())` 会先读取一个 `uint32_t`，其类型与所需的函数指针不匹配。[休眠函数](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L49-L53) 只调用系统的 `nanosleep`，时间在走，仍要由 GUI 线程调用处理函数来[执行到期回调](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/misc/lv_timer.c#L344-L356)。
+
+### 把绘图缓冲区改成 48 行会怎样？
+
+保持 XRGB8888、每次绘制整屏宽度。只在临时副本中同步调整了[容量上限检查、内存分配和传给 LVGL 的缓冲区大小](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L90-L111)。如果只改分配行数，LVGL 仍会按原来告知它的容量绘制。反过来，告知 LVGL 的容量如果超过实际分配大小，就有越界写入的风险。
+
+| 计算项 | 32 行 | 48 行 |
+|---|---|---|
+| 单个绘图缓冲区 | 480 × 32 × 4 = 61,440 B | 480 × 48 × 4 = 92,160 B |
+| 本次整屏提交次数 | 15 | 10 |
+| 整屏像素存储区 | 921,600 B | 921,600 B |
+
+增加的是绘图缓冲区的 30,720 B，即 30 KiB。`B` 代表字节，`b` 通常代表比特。两者相差 8 倍。
+
+48 行实验中连续休眠三次，每次 10 ms。实测过去 30 ms，提交次数仍为 0。随后调用一次 `lv_timer_handler()`，第一块覆盖第 0–47 行，最后一块覆盖第 432–479 行，共 10 块。对比快照确认所有像素都变为目标颜色。这个实验验证了分块数量，没有测量渲染耗时或帧率。
+
+[下一节　显示器的创建与销毁](09-03-01-display-lifecycle.md)
