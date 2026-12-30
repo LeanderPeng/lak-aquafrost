@@ -228,3 +228,46 @@ C 的标签标记一条语句的位置。执行到标签时，程序会继续执
 [lv_deinit() 会清理 LVGL 的设备对象](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/lv_init.c#L137-L145)。两块缓冲区由 [LAK 的销毁函数释放](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L123-L141)，运行标志也由它复位。对照[示例的清理段](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L197-L206)，用资源自身的状态决定是否清理，最后用退出码报告执行结果。
 
 **复习题**　如果显示器和通信连接都已成功创建，随后页面初始化失败，退出码应该是什么？假设页面创建失败时已自行清理，应用还应按什么顺序释放已有资源？
+
+## 10. 最终验证　取反会改变退出码吗？
+
+**2026-12-30　｜　66 主机　｜　C99　｜　HEADLESS**
+
+假设 `exit_code` 初始为 1。初始化中途失败时，`goto cleanup` 跳过了 `exit_code = 0;`，变量仍为 1。把下面两条语句拆开，就能看出 0 是在哪里出现的。
+
+```c
+int exit_code = 1;
+int condition = !exit_code;
+```
+
+`!` 读取操作数并计算逻辑取反的结果。上面第二条语句把结果写给了 `condition`。在 66 上编译运行 C99 小实验，分别让退出码取 1 和 0，得到下表。
+
+| exit_code 原值 | !exit_code 的结果 | 是否进入 if (!exit_code) | 计算后 exit_code 的值 |
+|---|---|---|---|
+| 1 | 0 | 否 | 1 |
+| 0 | 1 | 是 | 0 |
+
+### AquaFrost 第三版
+
+入口现在用 `if (display)` 决定是否销毁显示器，销毁完成后才打印日志，最后返回 `exit_code`。在临时副本中分别编译运行三种情况。
+
+| 场景 | 是否调用显示器销毁函数 | 退出码 | Valgrind 退出时仍占用 |
+|---|---|---|---|
+| 原样启动，480 × 480 | 是 | 0 | 0 B |
+| 宽度改为 0 | 否 | 1 | 0 B |
+| 显示器成功，模拟后续步骤失败 | 是 | 1 | 0 B |
+
+第三次实验在打印启动成功之前跳到 `cleanup`，实测 `exit_code=1`、`!exit_code=0`、`display != NULL` 为 1。这三个值可以同时成立。三次运行均未发现 Valgrind 内存错误。
+
+### LAK 示例中的导航初始化失败
+
+AquaFrost 目前尚未接入导航。另取一份 LAK 示例副本，保留成功创建的 `app.display` 和[本地套接字通信连接](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/platform/demo_connection.c#L56-L69)，仅在[调用导航初始化](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L149-L157)时把第二个参数传为 `NULL`，触发[参数检查失败](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/src/navigation.c#L113-L118)。以下是给示例加观测日志后的输出。
+
+```text
+cleanup: exit=1 inverse=0 comm=1 nav=0 display=1 init=1
+after comm: comm=0 sockets=-1,-1 running=1
+after display: running=0 init=1
+end: init=0 exit=1
+```
+
+`inverse` 记录的是 `!exit_code`。导航未初始化，首页尚未创建。[清理段](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L199-L206)检查各模块的状态。已建立的通信连接先关闭，再销毁显示器，最后清理 LVGL。进程返回 1。实验使用本地通信和内存显示，未连接实板或真实串口。
