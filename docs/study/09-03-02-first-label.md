@@ -117,3 +117,42 @@ cmake --build build-932 --target aquafrost --parallel 6
 去掉中间的背景刷新和观测步骤后，只在标签设置完成时刷新一次。输出与上表最后一帧逐像素一致。另将路径指向不存在的目录，快照失败，程序销毁显示器、清理 LVGL 并返回 1。
 
 **验证边界**　使用学生 9.3.1 入口的临时副本编译运行。对照实验的 Valgrind 结果为 0 个错误，退出时占用 0 B。本次验证了 HEADLESS 内存渲染和文件导出，未测试 SAT62455 实体屏幕、触摸或串口。实验数字与当前字体和样式有关。
+
+## 7. 练习复盘　文字已经改成 Ready，为什么第一张图还是 AquaFrost？
+
+### 先分清对象的位置和寿命
+
+在普通布局下，`lv_obj_center(label)` 读取[父对象内容区的尺寸](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/core/lv_obj_pos.c#L796-L797)并[计算居中偏移](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/core/lv_obj_pos.c#L880-L884)。假设一个 200 × 100 的按钮没有内边距和边框，左上角位于 (140, 190)。它的中心为 (240, 240)，刚好也是 480 × 480 屏幕的中心。按钮向右平移 40 像素，标签中心也会来到 (280, 240)。参照对象始终是按钮。
+
+在下方实验完成后，另做一次对照。把文字改回 `AquaFrost`，执行 `label = NULL;`，然后刷新显示器。实测局部变量为空，`lv_obj_get_child_count(screen)` 仍返回 1，输出像素与最初的画面完全相同。清空这个变量不会把控件从父对象的子对象列表中移除。退出时由显示器销毁流程连同屏幕一起删除标签。
+
+### 读懂快照函数的参数和返回值
+
+```c
+bool lak_linux_display_snapshot(const char *path);
+```
+
+[声明](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/include/lak/linux_display.h#L18-L19)中的 `path` 指向一个文件路径字符串。例如从工程根目录运行时，`"build-932/A.ppm"` 会写入已有的 `build-932` 目录。函数以 `"wb"` 打开文件，同名文件会被覆盖，目录不会自动创建。返回 `true` 表示写入和关闭成功。路径无效、像素内存不存在或文件操作失败时返回 `false`。当前实现只有 HEADLESS 支持这个接口。
+
+看[快照函数第 149–154 行](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L149-L154)，循环读取 `pixels[i]` 的红、绿、蓝分量并写入文件。函数没有查询标签文字，也没有主动刷新。负责把绘制结果写回 `pixels` 的是 [headless_flush](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L30-L39)。
+
+### 实测两张快照
+
+前提是已经把 `AquaFrost` 刷新到画面上，操作期间没有其他刷新。以下片段插在第一次刷新之后、设置启动成功之前。
+
+```c
+lv_label_set_text(label, "Ready");
+if (!lak_linux_display_snapshot("build-932/A.ppm")) goto cleanup;
+lv_refr_now(display);
+if (!lak_linux_display_snapshot("build-932/B.ppm")) goto cleanup;
+```
+
+| 执行位置 | 通过 lv_label_get_text 读取的文字 | 整屏像素里能看到的文字 | 文件内容 |
+|---|---|---|---|
+| 最初已刷新 | AquaFrost | AquaFrost | 原图 |
+| 保存 A 时 | Ready | AquaFrost | A 是 AquaFrost |
+| 主动刷新后保存 B | Ready | Ready | B 是 Ready |
+
+在 66 的临时副本中，A 与原图的 230,400 个像素逐个相同。B 和 A 相比有 1,495 个像素发生变化。B 保存完成后重新读取 A，它仍然保留原来的文字。两次保存都成功，程序正常退出，Valgrind 报告 0 个错误，退出时占用 0 B。
+
+**排查思路**　如果输出文件显示旧文字，先检查 `lv_label_get_text()` 是否符合预期，再确认改字到保存之间是否完成了刷新。如果没有生成文件，检查返回值、工作目录和目标目录是否存在，避免把上次的文件误认为本次结果。
