@@ -186,3 +186,61 @@ cmp build-932/B.ppm build-932/C.ppm && echo "B 与 C 相同"
 ```
 
 还要打开 B 确认其中的文字是 `Ice`。如果漏掉了刷新，仅靠两组文件相等也可能误判成功。以上结果来自 HEADLESS 临时副本，本次 Valgrind 检查未发现内存错误，程序退出时占用 0 B。
+
+## 9. 首次实作排错　没有文件、画面全黑、保存失败却返回成功
+
+检查顺序是先看编译警告，再定位程序停在哪一行，最后检查输出像素和退出码。三种现象的原因各不相同。
+
+### 9.1 先查指针的方向
+
+第一版代码能打印 `Active screen: 1`，接着在 `main.c` 第 43 行发生段错误。导致问题的语句如下，仅用于辨认错误。
+
+```c
+lv_obj_t *screen = lv_obj_get_display(display);
+```
+
+| 查找方向 | 传入 | 返回 |
+|---|---|---|
+| [lv_display_get_screen_active](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/include/lvgl/display/lv_display.h#L448-L454) | `lv_display_t *` 显示器 | `lv_obj_t *` 活动屏幕 |
+| [lv_obj_get_display](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/include/lvgl/core/lv_obj_tree.h#L110-L115) | `const lv_obj_t *` 控件或屏幕 | `lv_display_t *` 所属显示器 |
+
+这行代码触发两条 `-Wincompatible-pointer-types` 警告。传入的是显示器，函数要求的是对象。返回的是显示器指针，左侧却用对象指针接收。第 35 行已经正确查询了活动屏幕，后面可以沿用同一个查询接口，保存返回值并判空。不要用强制类型转换压掉警告。
+
+### 9.2 为什么程序会在找父对象时崩溃？
+
+66 上对原可执行文件的副本运行 GDB，调用顺序如下。为定位到行号，另在临时目录里给入口加上调试信息并核对了内存布局。
+
+```text
+main.c 第 43 行
+  → lv_obj_get_display()
+  → lv_obj_get_screen()
+  → lv_obj_get_parent()
+  → SIGSEGV
+```
+
+[lv_obj_get_display](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/core/lv_obj_tree.c#L289-L308) 会检查传入对象的父指针。如果存在父对象，就[沿着父指针寻找根屏幕](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/core/lv_obj_tree.c#L274-L286)。这时如果传入显示器的地址，同一段内存就会按完全不同的结构解释。
+
+下面是本次 64 位 Linux 构建的实测布局。[显示器的成员定义](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display_private.h#L46-L55)和[控件的成员定义](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/core/lv_obj_private.h#L58-L65)可对照阅读。
+
+| 起始地址后的偏移 | 显示器中实际保存的内容 | 当作控件时该位置对应的成员 |
+|---|---|---|
+| 0–7 字节 | 水平、垂直分辨率，各 4 字节，均为 480 | `class_p`，8 字节 |
+| 8–15 字节 | 两个物理分辨率字段，各 4 字节，均为 -1 | `parent`，8 字节 |
+
+[显示器初始化](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/display/lv_display.c#L85-L88) 时将两个物理分辨率字段设为 -1。GDB 看到偏移 8 和 12 处各为 `0xffffffff`，把这 8 字节当成父指针就读到了 `0xffffffffffffffff`。这个值非空，沿着它继续读取[父对象](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/core/lv_obj_tree.c#L311-L316)时发生段错误。具体偏移和数值只对应本次构建，不能依赖错误类型访问在其他平台产生相同结果。
+
+### 9.3 每次只改一个条件
+
+| 临时副本实验 | 实测结果 |
+|---|---|
+| 原样重新编译运行 | 两条指针类型警告，运行在快照前崩溃，没有生成 PPM |
+| 只换成正确的活动屏幕查询函数 | 程序返回 0，文件为 691,215 字节，230,400 个像素全部为黑色 |
+| 再在保存前主动刷新 | 背景为 `#06090D`，1,198 个非背景像素组成居中的 AquaFrost，与第 6 节参考画面一致 |
+| 路径改为不存在的子目录，仍然忽略保存结果 | 没有生成文件，却打印启动成功并返回 0 |
+| 检查返回值，失败时沿用原有清理段 | 正常路径返回 0，错误路径返回 1，两条路径都销毁显示器并清理 LVGL |
+
+黑图也能有正确的文件大小。这里的 691,215 字节等于 15 字节的文件头加上 `480 × 480 × 3` 字节的 RGB 数据。[像素数组最初由 calloc 清零](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L90-L94)，尚未刷新时，设置好的背景色和文字都还没有写入该数组。
+
+**自己修改时**　先检查 `screen` 再设置背景，创建标签后检查 `lb` 再设置文字。参考[示例的刷新及错误处理](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L191-L197)，只在快照保存成功后把 `exit_code` 设为 0。原有的 `if (display)` 清理逻辑可以继续使用。
+
+**验证边界**　所有改动均在 66 的 HEADLESS 临时副本中验证。补齐检查后，正常保存和保存失败两次 Valgrind 检查均报告 0 个错误，退出时占用 0 B。未在实板上验证。
