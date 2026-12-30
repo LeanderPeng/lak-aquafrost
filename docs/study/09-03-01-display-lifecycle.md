@@ -183,3 +183,48 @@ C 的标签标记一条语句的位置。执行到标签时，程序会继续执
 2. **本次启动是否成功**　用退出码单独记录。对照 LAK 示例的[初始值和失败跳转](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L148-L152)以及[成功赋值与统一清理](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L197-L206)。清理完成时，即使启动成功也可能已经把 `display` 置空，不能再靠它判断之前是否成功。
 
 修改后重复第 5 节的两次测试。成功时读回 480 × 480 并返回 0。失败时应看到创建失败提示，没有启动成功和已销毁的日志，LVGL 初始化标志最终为 0，进程返回非零。以上表格保留的是修改前的实测数据。
+
+## 9. 第二版复盘　程序失败了，已经创建的显示器怎么办？
+
+**2026-12-30　｜　66 主机　｜　HEADLESS**
+
+第二版在入口先设置 `int exit_code = 1;`，等启动步骤全部成功才执行 `exit_code = 0;`。这样即使有十个初始化步骤，任一步失败都可以直接跳到 `cleanup`，不必反复设置相同的失败码。两个原有用例均已通过。
+
+### 指针和返回值分别回答什么问题？
+
+- `display` 记录当前是否持有有效的显示器。在本练习里，创建失败返回空指针，成功后销毁并显式置空。
+- `exit_code` 记录本次执行的结果。释放资源不应抹掉之前的启动结果。
+
+在临时副本中将最后一行换成 `return display ? 0 : 1;`，重新编译运行，得到下面的结果。
+
+| 路径 | 执行 return 时的 display | 原版 return exit_code | 换成三目表达式 |
+|---|---|---|---|
+| 宽度 480，正常启动并清理 | NULL | 0 | 1 |
+| 宽度 0，创建失败 | NULL | 1 | 1 |
+
+两条路径的条件都为假，三目表达式都选中整数 1。`NULL` 是条件中指针的值。调用者从进程退出状态看到的是 1。
+
+### 反过来，能用退出码判断是否需要销毁显示器吗？
+
+第二版在清理时采用 `if (!exit_code)`。当显示器是唯一可能创建失败的模块时，两条路径恰好都能得到正确结果。参考 [LAK 示例依次创建显示器和通信连接](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L148-L154)，可以再构造一种情况。
+
+仅在临时副本中，显示器已创建且宽高已读回，打印启动成功并设置退出码之前，主动执行一次 `goto cleanup;`。这模拟了下一个模块初始化失败，没有接入真实的通信模块。
+
+| 场景 | 进入 cleanup 时的 display | exit_code | 是否需要销毁显示器 |
+|---|---|---|---|
+| 全部成功 | 有效 | 0 | 是 |
+| 显示器创建失败 | NULL | 1 | 否 |
+| 显示器成功，后续步骤失败 | 有效 | 1 | 是 |
+
+最后两行退出码相同，需要清理的资源却不同。在第三种情况下，保持失败点不变，只替换销毁条件，实测如下。
+
+| 销毁条件 | 清理段末尾的 Display running | Valgrind 退出时仍占用 | 退出码 |
+|---|---|---|---|
+| `if (!exit_code)` | 1 | 983,040 B，共 2 块 | 1 |
+| `if (display)` | 0 | 0 B | 1 |
+
+前一组的两块内存恰好是 [LAK 分配的两块缓冲区](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L90-L98)。整屏存储区占 921,600 B，绘图缓冲区占 61,440 B，合计 960 KiB。静态指针仍然指向这两块内存，所以 Valgrind 将它们归为 `still reachable`，本次 `definitely lost` 为 0 B。
+
+[lv_deinit() 会清理 LVGL 的设备对象](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/lv_init.c#L137-L145)。两块缓冲区由 [LAK 的销毁函数释放](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/ports/linux/linux_display.c#L123-L141)，运行标志也由它复位。对照[示例的清理段](https://github.com/LeanderPeng/lvgl_app_kit/blob/b060e219c214885c5324e039f2c2823821b0c916/examples/linux/app/demo_app.c#L197-L206)，用资源自身的状态决定是否清理，最后用退出码报告执行结果。
+
+**复习题**　如果显示器和通信连接都已成功创建，随后页面初始化失败，退出码应该是什么？假设页面创建失败时已自行清理，应用还应按什么顺序释放已有资源？
