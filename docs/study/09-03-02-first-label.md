@@ -156,3 +156,33 @@ if (!lak_linux_display_snapshot("build-932/B.ppm")) goto cleanup;
 在 66 的临时副本中，A 与原图的 230,400 个像素逐个相同。B 和 A 相比有 1,495 个像素发生变化。B 保存完成后重新读取 A，它仍然保留原来的文字。两次保存都成功，程序正常退出，Valgrind 报告 0 个错误，退出时占用 0 B。
 
 **排查思路**　如果输出文件显示旧文字，先检查 `lv_label_get_text()` 是否符合预期，再确认改字到保存之间是否完成了刷新。如果没有生成文件，检查返回值、工作目录和目标目录是否存在，避免把上次的文件误认为本次结果。
+
+## 8. 连续改字时，哪些内容真正画出来了？
+
+先把 `AquaFrost` 刷新到屏幕并保存为 `first.ppm`。随后连续设置 `Water` 和 `Ice`，保存 A。主动刷新一次，保存 B。再把文字改成 `Ready`，直接保存 C。整个过程中只有明确调用 `lv_refr_now(display)` 时才执行刷新。
+
+| 保存位置 | 当前标签文字 | 快照中的文字 | 66 上的文件比较结果 |
+|---|---|---|---|
+| A | Ice | AquaFrost | A 与 first 完全相同 |
+| B | Ice | Ice | B 与 A 不同 |
+| C | Ready | Ice | C 与 B 完全相同 |
+
+### 为什么能确定 Water 没画过？
+
+只对比截图能看到保存时的画面。为了确认两次截图之间有没有短暂绘制过其他文字，临时实验还在标签的 `LV_EVENT_DRAW_MAIN` 事件中记录了当时的文字。下面是按执行顺序整理的观察结果。
+
+1. 第一次刷新时，绘制事件读到 `AquaFrost`。
+2. 设置 `Water` 后立即读取，确认标签文字已经是 `Water`。下一次设置将它替换为 `Ice`，两次设置之间没有绘制事件。
+3. 保存 A 后主动刷新，绘制事件读到 `Ice`。
+4. 设置 `Ready` 到保存 C 再到退出，没有新的标签绘制事件。
+
+沿着 LVGL 9.6.0 的源码看，[设置文字时替换当前内容并标记更新](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/widgets/label/lv_label.c#L1070-L1086)。收到[标签绘制事件](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/widgets/label/lv_label.c#L893-L895)后，[绘制函数取出此刻的 label->text](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/widgets/label/lv_label.c#L934-L940)。同一帧分块绘制时可能多次收到绘制事件，所以不能把事件次数直接当成帧数。
+
+**动手顺序**　先完成第 5 节的单张 `build-932/first.ppm`。确认文字居中、退出码为 0，再尝试复现上表。四张图都保存在构建目录时，可以从工程根目录用以下命令自查。
+
+```bash
+cmp build-932/first.ppm build-932/A.ppm && echo "first 与 A 相同"
+cmp build-932/B.ppm build-932/C.ppm && echo "B 与 C 相同"
+```
+
+还要打开 B 确认其中的文字是 `Ice`。如果漏掉了刷新，仅靠两组文件相等也可能误判成功。以上结果来自 HEADLESS 临时副本，本次 Valgrind 检查未发现内存错误，程序退出时占用 0 B。
